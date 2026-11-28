@@ -260,9 +260,14 @@ export const useAuctionStore = create<AuctionStoreState>((set, get) => {
       socket.off('state:sync');
       socket.off('chat:message');
       socket.off('bid:accepted');
+      socket.off('auction:bid');
       socket.off('player:nominated');
+      socket.off('auction:nominated');
       socket.off('player:sold');
+      socket.off('auction:sold');
       socket.off('player:unsold');
+      socket.off('auction:unsold');
+      socket.off('teams:updated');
       socket.off('auction:ended');
       socket.off('room:participant_camera');
       socket.off('user:hand_raised');
@@ -326,13 +331,16 @@ export const useAuctionStore = create<AuctionStoreState>((set, get) => {
           userName = userName || stored.userName;
           set({ userId, userName });
         }
-        if (userId && code) {
+        if (code) {
+          // Unconditional socket channel subscription for real-time updates
+          socket.emit('room:subscribe', { roomCode: code, userId });
+
           const stored = getStoredUser();
           const storedPin =
             typeof window !== 'undefined'
               ? sessionStorage.getItem(`ipl_team_pin_${code}`) || undefined
               : undefined;
-          get().joinRoom(code, userName || stored.userName || 'Guest', stored.userEmail, storedPin);
+          get().joinRoom(code, userName || stored.userName || 'Spectator', stored.userEmail, storedPin);
         }
       };
 
@@ -440,18 +448,18 @@ export const useAuctionStore = create<AuctionStoreState>((set, get) => {
       });
 
       // Real-time instant bid event (0ms update for bidding block)
-      socket.on('bid:accepted', (payload: {
-        bid: any;
+      const handleBid = (payload: {
+        bid?: any;
         currentBid: number;
         highestBidderTeam: FranchiseCode;
-        timerEndsAt: number | null;
-        message: string;
+        timerEndsAt?: number | null;
+        message?: string;
       }) => {
         set((state) => {
           if (!state.room) return {};
           const currentBids = state.room.bidHistory || [];
-          const exists = currentBids.some((b) => b.id === payload.bid?.id);
-          const newBids = exists ? currentBids : [payload.bid, ...currentBids];
+          const exists = payload.bid?.id ? currentBids.some((b) => b.id === payload.bid?.id) : false;
+          const newBids = payload.bid ? (exists ? currentBids : [payload.bid, ...currentBids]) : currentBids;
 
           return {
             room: {
@@ -460,57 +468,142 @@ export const useAuctionStore = create<AuctionStoreState>((set, get) => {
               highestBidderTeam: payload.highestBidderTeam,
               highestBidderUserId: payload.bid?.userId || state.room.highestBidderUserId,
               phase: 'BIDDING_OPEN',
-              timerEndsAt: payload.timerEndsAt,
-              lastActionMessage: payload.message,
+              timerEndsAt: null,
+              lastActionMessage: payload.message || `Bid of ₹${payload.currentBid}L by ${payload.highestBidderTeam}`,
               bidHistory: newBids,
             },
           };
         });
-      });
+      };
+      socket.on('bid:accepted', handleBid);
+      socket.on('auction:bid', handleBid);
+
+      // Player Nominated Event
+      const handleNominated = (payload: { player?: Player; message?: string }) => {
+        const nominatedPlayer = payload?.player;
+        if (!nominatedPlayer) return;
+        set((state) => {
+          if (!state.room) return {};
+          return {
+            room: {
+              ...state.room,
+              activePlayer: nominatedPlayer,
+              currentBid: 0,
+              highestBidderTeam: null,
+              highestBidderUserId: null,
+              phase: 'BIDDING_OPEN',
+              lastActionMessage: payload.message || `On the block: ${nominatedPlayer.name} (${nominatedPlayer.role})`,
+            },
+          };
+        });
+      };
+      socket.on('player:nominated', handleNominated);
+      socket.on('auction:nominated', handleNominated);
 
       // Player Sold Celebration Event
-      socket.on(
-        'player:sold',
-        (payload: {
-          player: BoughtPlayer;
-          winningTeam: FranchiseCode;
-          finalAmount: number;
-          message?: string;
-        }) => {
-          set({ latestSoldPlayer: payload });
-          const currentRoomCode = get().roomCode || code;
-          if (currentRoomCode) {
-            fetch(`/api/auctions/${currentRoomCode}/lot`, {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({
-                eventType: 'SOLD',
-                player: payload.player,
-                winningTeam: payload.winningTeam,
-                finalPrice: payload.finalAmount,
-              }),
-            }).catch(() => {});
+      const handleSold = (payload: {
+        player: BoughtPlayer;
+        winningTeam: FranchiseCode;
+        finalAmount: number;
+        message?: string;
+      }) => {
+        set((state) => {
+          if (!state.room) return { latestSoldPlayer: payload };
+          const soldHistory = [
+            payload.player,
+            ...(state.room.soldHistory || []).filter((p) => p.id !== payload.player.id),
+          ];
+          const teams = { ...state.room.teams };
+          if (payload.winningTeam && teams[payload.winningTeam]) {
+            const team = teams[payload.winningTeam];
+            const alreadyInSquad = team.squad?.some((p) => p.id === payload.player.id);
+            if (!alreadyInSquad) {
+              teams[payload.winningTeam] = {
+                ...team,
+                remainingPurse: team.remainingPurse - payload.finalAmount,
+                overseasCount: payload.player.isOverseas
+                  ? (team.overseasCount || 0) + 1
+                  : team.overseasCount || 0,
+                squad: [...(team.squad || []), payload.player],
+              };
+            }
           }
+
+          return {
+            latestSoldPlayer: payload,
+            room: {
+              ...state.room,
+              phase: 'SOLD',
+              soldHistory,
+              teams,
+              lastActionMessage: payload.message || `SOLD to ${payload.winningTeam} for ₹${payload.finalAmount}L!`,
+            },
+          };
+        });
+
+        const currentRoomCode = get().roomCode || code;
+        if (currentRoomCode) {
+          fetch(`/api/auctions/${currentRoomCode}/lot`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              eventType: 'SOLD',
+              player: payload.player,
+              winningTeam: payload.winningTeam,
+              finalPrice: payload.finalAmount,
+            }),
+          }).catch(() => {});
         }
-      );
+      };
+      socket.on('player:sold', handleSold);
+      socket.on('auction:sold', handleSold);
 
       // Player Unsold Event with Incremental Write-Through
-      socket.on(
-        'player:unsold',
-        (payload: { player: Player; message?: string }) => {
-          const currentRoomCode = get().roomCode || code;
-          if (currentRoomCode && payload?.player) {
-            fetch(`/api/auctions/${currentRoomCode}/lot`, {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({
-                eventType: 'UNSOLD',
-                player: payload.player,
-              }),
-            }).catch(() => {});
-          }
+      const handleUnsold = (payload: { player: Player; message?: string }) => {
+        set((state) => {
+          if (!state.room) return {};
+          const unsoldHistory = [
+            payload.player,
+            ...(state.room.unsoldHistory || []).filter((p) => p.id !== payload.player.id),
+          ];
+          return {
+            room: {
+              ...state.room,
+              phase: 'UNSOLD',
+              unsoldHistory,
+              lastActionMessage: payload.message || `UNSOLD! No bids for ${payload.player.name}.`,
+            },
+          };
+        });
+
+        const currentRoomCode = get().roomCode || code;
+        if (currentRoomCode && payload?.player) {
+          fetch(`/api/auctions/${currentRoomCode}/lot`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              eventType: 'UNSOLD',
+              player: payload.player,
+            }),
+          }).catch(() => {});
         }
-      );
+      };
+      socket.on('player:unsold', handleUnsold);
+      socket.on('auction:unsold', handleUnsold);
+
+      // Teams Squad and Purse Direct Update
+      socket.on('teams:updated', (payload: { teams?: Record<FranchiseCode, any> }) => {
+        if (!payload?.teams) return;
+        set((state) => {
+          if (!state.room) return {};
+          return {
+            room: {
+              ...state.room,
+              teams: { ...state.room.teams, ...payload.teams },
+            },
+          };
+        });
+      });
 
       socket.on('auction:ended', () => {
         set((state) => {

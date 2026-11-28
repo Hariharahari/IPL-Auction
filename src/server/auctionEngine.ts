@@ -390,37 +390,28 @@ export class AuctionEngine {
         }
         room.users[userId] = user;
       } else {
-        // Participant or Spectator: validate teamAccessCode
-        if (!teamAccessCode || !teamAccessCode.trim()) {
-          return { error: 'Team Access Code is required to join this room' };
-        }
-
-        const normCode = teamAccessCode.trim().toUpperCase();
+        // Participant or Spectator: validate teamAccessCode or admit as Spectator
+        const normCode = teamAccessCode ? teamAccessCode.trim().toUpperCase() : '';
         let matchedFranchise: FranchiseCode | null = null;
         let matchedRole: UserRole = 'SPECTATOR';
 
-        // Check franchise access PINs
-        for (const [fCode, pin] of Object.entries(room.accessCodes.franchises)) {
-          if (pin.toUpperCase() === normCode || fCode === normCode) {
-            matchedFranchise = fCode as FranchiseCode;
-            matchedRole = 'TEAM_MEMBER';
-            break;
+        if (normCode) {
+          // Check franchise access PINs
+          for (const [fCode, pin] of Object.entries(room.accessCodes.franchises)) {
+            if (pin.toUpperCase() === normCode || fCode === normCode) {
+              matchedFranchise = fCode as FranchiseCode;
+              matchedRole = 'TEAM_MEMBER';
+              break;
+            }
           }
-        }
 
-        if (!matchedFranchise) {
-          // Check spectator PIN
-          if (
-            room.accessCodes.spectator.toUpperCase() === normCode ||
-            normCode === 'SPECTATOR' ||
-            normCode === 'SPEC'
-          ) {
+          if (!matchedFranchise) {
+            // Check spectator PIN or fallback
             matchedRole = 'SPECTATOR';
-          } else {
-            return {
-              error: 'Invalid Team Access Code. Please enter a valid team access PIN (e.g. CSK-4821) or spectator code.',
-            };
           }
+        } else {
+          // No access code provided: seamlessly admit as passive spectator viewer
+          matchedRole = 'SPECTATOR';
         }
 
         user = {
@@ -1394,9 +1385,9 @@ export class AuctionEngine {
       return { success: false, error: 'Only the Auctioneer or Host can reset the timer' };
     }
 
-    room.timerEndsAt = Date.now() + seconds * 1000;
+    room.timerEndsAt = null; // Manual auctioneer pacing (no countdown timer deadline)
     room.isTimerPaused = false;
-    this.notify(roomCode, 'auction:timer_reset', { timerEndsAt: room.timerEndsAt, seconds });
+    this.notify(roomCode, 'auction:timer_reset', { timerEndsAt: null, seconds });
     this.notify(roomCode, 'state:sync', room);
     return { success: true };
   }

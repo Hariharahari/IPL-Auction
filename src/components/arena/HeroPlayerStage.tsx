@@ -12,7 +12,6 @@ import {
   Sparkles,
   Trophy,
   Shield,
-  Clock,
 } from 'lucide-react';
 import { useAuctionStore } from '@/store/auctionStore';
 import { FRANCHISES } from '@/data/franchises';
@@ -21,10 +20,7 @@ import { PlayerSet } from '@/types/auction';
 import { FranchiseLogo } from '@/components/common/FranchiseLogo';
 import { getFranchiseTheme, BroadcastCricketSilhouette } from '@/lib/franchiseThemes';
 import {
-  playBidChime,
-  playFinalTick,
-  playGavelSold,
-  playUnsoldThud,
+  playGavelHammer,
 } from '@/lib/auctionSounds';
 
 interface HeroPlayerStageProps {
@@ -47,7 +43,6 @@ export const HeroPlayerStage: React.FC<HeroPlayerStageProps> = ({
   const [selectedSet, setSelectedSet] = useState<string>('ALL');
   const [isDrawing, setIsDrawing] = useState(false);
   const [isMounted, setIsMounted] = useState(false);
-  const [timeLeft, setTimeLeft] = useState(15);
 
   useEffect(() => {
     setIsMounted(true);
@@ -56,43 +51,6 @@ export const HeroPlayerStage: React.FC<HeroPlayerStageProps> = ({
   const activePlayer = room?.activePlayer;
   const highestTeam = room?.highestBidderTeam ? FRANCHISES[room.highestBidderTeam] : null;
   const franchiseTheme = getFranchiseTheme(room?.highestBidderTeam);
-
-  // 15-second TV broadcast shot-clock countdown reset on new bid or active player change
-  useEffect(() => {
-    if (!activePlayer) {
-      setTimeLeft(15);
-      return;
-    }
-    setTimeLeft(15);
-    const interval = setInterval(() => {
-      setTimeLeft((prev) => {
-        const next = prev > 0 ? prev - 1 : 0;
-        if (next === 3 || next === 2 || next === 1) {
-          playFinalTick();
-        }
-        return next;
-      });
-    }, 1000);
-    return () => clearInterval(interval);
-  }, [activePlayer?.id, room?.currentBid]);
-
-  // Audio: play bid chime when bid increases on current active player
-  const prevBidRef = React.useRef<number | undefined>(room?.currentBid);
-  const prevPlayerIdRef = React.useRef<string | undefined>(activePlayer?.id);
-
-  useEffect(() => {
-    if (
-      activePlayer &&
-      prevPlayerIdRef.current === activePlayer.id &&
-      typeof room?.currentBid === 'number' &&
-      typeof prevBidRef.current === 'number' &&
-      room.currentBid > prevBidRef.current
-    ) {
-      playBidChime();
-    }
-    prevBidRef.current = room?.currentBid;
-    prevPlayerIdRef.current = activePlayer?.id;
-  }, [room?.currentBid, activePlayer?.id]);
 
   // Check if player was just hammered
   const lastAction = room?.lastActionMessage || '';
@@ -103,18 +61,15 @@ export const HeroPlayerStage: React.FC<HeroPlayerStageProps> = ({
     room?.phase === 'UNSOLD' ||
     (lastAction.includes('UNSOLD') && lastAction.includes(activePlayer?.name || '---'));
 
-  // Audio: play gavel sold or unsold thud when hammered
+  // Audio: play pure wooden gavel hammer strike on sold or unsold hammer down
   const hasHammeredRef = React.useRef<string | null>(null);
 
   useEffect(() => {
     if (!activePlayer) return;
     const hammerKey = `${activePlayer.id}-${isJustSold ? 'SOLD' : isJustUnsold ? 'UNSOLD' : 'NONE'}`;
-    if (isJustSold && hasHammeredRef.current !== hammerKey) {
+    if ((isJustSold || isJustUnsold) && hasHammeredRef.current !== hammerKey) {
       hasHammeredRef.current = hammerKey;
-      playGavelSold();
-    } else if (isJustUnsold && hasHammeredRef.current !== hammerKey) {
-      hasHammeredRef.current = hammerKey;
-      playUnsoldThud();
+      playGavelHammer();
     }
   }, [isJustSold, isJustUnsold, activePlayer?.id]);
 
@@ -298,7 +253,7 @@ export const HeroPlayerStage: React.FC<HeroPlayerStageProps> = ({
                 )}
               </div>
 
-              {/* Row 3: Dynamic Leading Team TV Banner & Shot-Clock */}
+              {/* Row 3: Dynamic Leading Team TV Banner */}
               <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3 mt-1">
                 {/* Dynamic Leading Team Bid Slab */}
                 <div
@@ -337,53 +292,6 @@ export const HeroPlayerStage: React.FC<HeroPlayerStageProps> = ({
                       {room?.currentBid && room.currentBid > 0
                         ? formatIndianCurrency(room.currentBid)
                         : formatIndianCurrency(activePlayer.basePrice)}
-                    </span>
-                  </div>
-                </div>
-
-                {/* TV Shot-Clock Timer Block + Cadence Tag */}
-                <div className="flex flex-col items-center justify-center shrink-0 gap-1">
-                  {/* "Going Once... Going Twice..." Shot-Clock Cadence Tag */}
-                  {timeLeft <= 0 ? (
-                    <div className="ipl-slant px-2.5 py-0.5 bg-rose-950 text-rose-300 border border-rose-600 text-[10px] font-display font-black tracking-wider uppercase flex items-center gap-1 shadow">
-                      <Clock className="w-3 h-3 text-rose-400" />
-                      <span>HAMMER DUE</span>
-                    </div>
-                  ) : timeLeft <= 2 ? (
-                    <div className="ipl-slant px-2.5 py-0.5 bg-rose-950/95 text-rose-200 border-2 border-rose-500 animate-pulse text-[10px] font-display font-black tracking-widest uppercase flex items-center gap-1 shadow-[0_0_15px_rgba(244,63,94,0.6)]">
-                      <Flame className="w-3 h-3 text-rose-400 animate-bounce" />
-                      <span>GOING TWICE — FINAL CALL!</span>
-                    </div>
-                  ) : timeLeft <= 5 ? (
-                    <div className="ipl-slant px-2.5 py-0.5 bg-amber-950/95 text-amber-300 border-2 border-amber-500 animate-pulse text-[10px] font-display font-black tracking-widest uppercase flex items-center gap-1 shadow-md">
-                      <Gavel className="w-3 h-3 text-amber-400 animate-bounce" />
-                      <span>GOING ONCE...</span>
-                    </div>
-                  ) : (
-                    <div className="ipl-slant px-2.5 py-0.5 bg-emerald-950/80 text-emerald-400 border border-emerald-500/50 text-[10px] font-display font-extrabold tracking-wider uppercase flex items-center gap-1 shadow">
-                      <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-ping inline-block" />
-                      <span>BIDDING LIVE</span>
-                    </div>
-                  )}
-
-                  {/* Shot-Clock Timer Display */}
-                  <div
-                    className={`ipl-slant w-full px-4 py-1.5 flex flex-col items-center justify-center transition-all duration-300 ${
-                      timeLeft <= 2
-                        ? 'bg-rose-950/90 text-rose-200 border-2 border-rose-500 shadow-[0_0_20px_rgba(244,63,94,0.5)] animate-pulse'
-                        : timeLeft <= 5
-                        ? 'bg-amber-950/90 text-amber-300 border-2 border-amber-500 animate-pulse'
-                        : 'bg-slate-900/90 text-amber-400 border border-amber-500/40'
-                    }`}
-                  >
-                    <div className="flex items-center gap-1.5">
-                      <Clock className="w-3.5 h-3.5" />
-                      <span className="font-display font-black text-2xl tabular-nums leading-none">
-                        {timeLeft}s
-                      </span>
-                    </div>
-                    <span className="text-[8px] font-display font-bold uppercase tracking-widest text-slate-400 mt-0.5">
-                      SHOT-CLOCK
                     </span>
                   </div>
                 </div>

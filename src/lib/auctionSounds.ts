@@ -49,191 +49,91 @@ export function toggleSfxMuted(): boolean {
 }
 
 /**
- * Crisp ascending broadcast chime when a franchise places a bid.
- * Ascending notes (C5 -> E5 -> G5) with sparkling harmonic shimmer.
+ * Pure wooden gavel hammer strike synthesized using Web Audio API.
+ * Layer 1: Tight ~18ms filtered noise transient (bandpass around 950 Hz - 1400 Hz)
+ * Layer 2: Fast-decaying woody body resonance (210 Hz dropping to 95 Hz over 90ms, exponential decay within 110ms)
+ * No musical synth notes or electronic buzzing.
  */
-export function playBidChime(): void {
+export function playGavelHammer(): void {
   if (isSfxMuted()) return;
   const ctx = getAudioContext();
   if (!ctx) return;
 
   try {
     const now = ctx.currentTime;
-    const notes = [
-      { freq: 523.25, time: now, duration: 0.22, vol: 0.18 }, // C5
-      { freq: 659.25, time: now + 0.07, duration: 0.25, vol: 0.22 }, // E5
-      { freq: 783.99, time: now + 0.14, duration: 0.35, vol: 0.28 }, // G5
-    ];
 
-    notes.forEach(({ freq, time, duration, vol }) => {
-      // Fundamental sine
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
-      osc.type = 'sine';
-      osc.frequency.setValueAtTime(freq, time);
+    // 1. Tight ~18ms filtered noise transient simulating hard wood-on-wood impact
+    const bufferSize = Math.floor(ctx.sampleRate * 0.025);
+    const noiseBuffer = ctx.createBuffer(1, bufferSize, ctx.sampleRate);
+    const output = noiseBuffer.getChannelData(0);
+    for (let i = 0; i < bufferSize; i++) {
+      output[i] = Math.random() * 2 - 1;
+    }
 
-      // Soft harmonic triangle overtone
-      const oscHarmonic = ctx.createOscillator();
-      const gainHarmonic = ctx.createGain();
-      oscHarmonic.type = 'triangle';
-      oscHarmonic.frequency.setValueAtTime(freq * 2, time);
+    const whiteNoise = ctx.createBufferSource();
+    whiteNoise.buffer = noiseBuffer;
 
-      gain.gain.setValueAtTime(0.001, time);
-      gain.gain.linearRampToValueAtTime(vol, time + 0.015);
-      gain.gain.exponentialRampToValueAtTime(0.0001, time + duration);
+    const noiseFilter = ctx.createBiquadFilter();
+    noiseFilter.type = 'bandpass';
+    noiseFilter.frequency.setValueAtTime(1150, now); // center between 950Hz and 1400Hz
+    noiseFilter.Q.setValueAtTime(1.8, now);
 
-      gainHarmonic.gain.setValueAtTime(0.001, time);
-      gainHarmonic.gain.linearRampToValueAtTime(vol * 0.25, time + 0.015);
-      gainHarmonic.gain.exponentialRampToValueAtTime(0.0001, time + duration * 0.7);
+    const noiseGain = ctx.createGain();
+    noiseGain.gain.setValueAtTime(0.7, now);
+    noiseGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.018); // 18ms tight transient
 
-      osc.connect(gain);
-      oscHarmonic.connect(gainHarmonic);
-      gain.connect(ctx.destination);
-      gainHarmonic.connect(ctx.destination);
+    whiteNoise.connect(noiseFilter);
+    noiseFilter.connect(noiseGain);
+    noiseGain.connect(ctx.destination);
 
-      osc.start(time);
-      oscHarmonic.start(time);
-      osc.stop(time + duration + 0.05);
-      oscHarmonic.stop(time + duration + 0.05);
-    });
+    whiteNoise.start(now);
+    whiteNoise.stop(now + 0.025);
+
+    // 2. Fast-decaying woody body resonance: 210Hz dropping to 95Hz over 90ms, exponential gain decay to 0.0001 within 110ms
+    const bodyOsc = ctx.createOscillator();
+    const bodyGain = ctx.createGain();
+
+    bodyOsc.type = 'triangle'; // woody fundamental
+    bodyOsc.frequency.setValueAtTime(210, now);
+    bodyOsc.frequency.exponentialRampToValueAtTime(95, now + 0.09); // drops to 95Hz over 90ms
+
+    bodyGain.gain.setValueAtTime(0.65, now);
+    bodyGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.11); // decay to 0.0001 within 110ms
+
+    bodyOsc.connect(bodyGain);
+    bodyGain.connect(ctx.destination);
+
+    bodyOsc.start(now);
+    bodyOsc.stop(now + 0.12);
   } catch {
     // Autoplay policy or audio context error fallback
   }
 }
 
 /**
- * Subtle broadcast pulse tick during the final 3 seconds (3s, 2s, 1s).
- * Crisp stadium shot-clock pulse.
- */
-export function playFinalTick(): void {
-  if (isSfxMuted()) return;
-  const ctx = getAudioContext();
-  if (!ctx) return;
-
-  try {
-    const now = ctx.currentTime;
-    const osc = ctx.createOscillator();
-    const gain = ctx.createGain();
-
-    osc.type = 'triangle';
-    osc.frequency.setValueAtTime(950, now);
-    osc.frequency.exponentialRampToValueAtTime(400, now + 0.04);
-
-    gain.gain.setValueAtTime(0.001, now);
-    gain.gain.linearRampToValueAtTime(0.2, now + 0.005);
-    gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.045);
-
-    osc.connect(gain);
-    gain.connect(ctx.destination);
-
-    osc.start(now);
-    osc.stop(now + 0.05);
-  } catch {}
-}
-
-/**
- * Realistic heavy wooden gavel slam triggered whenever a player is hammered SOLD.
- * Layer 1: Transient wood strike
- * Layer 2: Deep low-frequency sub-thud
- * Layer 3: Secondary sounding-board resonant knock
+ * Pure wooden gavel hammer strike for SOLD hammer down
  */
 export function playGavelSold(): void {
-  if (isSfxMuted()) return;
-  const ctx = getAudioContext();
-  if (!ctx) return;
-
-  try {
-    const now = ctx.currentTime;
-
-    const playStrike = (time: number, primaryFreq: number, subFreq: number, masterVol: number) => {
-      // Wood body impact (Triangle wave downward pitch sweep)
-      const oscBody = ctx.createOscillator();
-      const gainBody = ctx.createGain();
-      oscBody.type = 'triangle';
-      oscBody.frequency.setValueAtTime(primaryFreq, time);
-      oscBody.frequency.exponentialRampToValueAtTime(70, time + 0.12);
-
-      gainBody.gain.setValueAtTime(masterVol, time);
-      gainBody.gain.exponentialRampToValueAtTime(0.001, time + 0.18);
-
-      // Low-frequency sub-boom (Sine)
-      const oscSub = ctx.createOscillator();
-      const gainSub = ctx.createGain();
-      oscSub.type = 'sine';
-      oscSub.frequency.setValueAtTime(subFreq, time);
-      oscSub.frequency.exponentialRampToValueAtTime(38, time + 0.25);
-
-      gainSub.gain.setValueAtTime(masterVol * 0.75, time);
-      gainSub.gain.exponentialRampToValueAtTime(0.001, time + 0.28);
-
-      // Filtered transient click
-      const oscClick = ctx.createOscillator();
-      const gainClick = ctx.createGain();
-      oscClick.type = 'square';
-      oscClick.frequency.setValueAtTime(450, time);
-      oscClick.frequency.exponentialRampToValueAtTime(120, time + 0.03);
-
-      gainClick.gain.setValueAtTime(masterVol * 0.4, time);
-      gainClick.gain.exponentialRampToValueAtTime(0.001, time + 0.035);
-
-      oscBody.connect(gainBody);
-      gainBody.connect(ctx.destination);
-
-      oscSub.connect(gainSub);
-      gainSub.connect(ctx.destination);
-
-      oscClick.connect(gainClick);
-      gainClick.connect(ctx.destination);
-
-      oscBody.start(time);
-      oscSub.start(time);
-      oscClick.start(time);
-
-      oscBody.stop(time + 0.2);
-      oscSub.stop(time + 0.3);
-      oscClick.stop(time + 0.05);
-    };
-
-    // Primary heavy gavel strike
-    playStrike(now, 240, 110, 0.55);
-    // Secondary realistic rebound knock
-    playStrike(now + 0.12, 180, 85, 0.32);
-  } catch {}
+  playGavelHammer();
 }
 
 /**
- * Muted low thud triggered whenever a player is hammered UNSOLD.
- * Flat, dull, descending low-frequency thud.
+ * Pure wooden gavel hammer strike for UNSOLD hammer down
  */
 export function playUnsoldThud(): void {
-  if (isSfxMuted()) return;
-  const ctx = getAudioContext();
-  if (!ctx) return;
+  playGavelHammer();
+}
 
-  try {
-    const now = ctx.currentTime;
+/**
+ * Disabled synthetic chimes / beeps (no-op)
+ */
+export function playBidChime(): void {
+  // Pure wooden gavel audio only - no synthetic chime
+}
 
-    const osc = ctx.createOscillator();
-    const gain = ctx.createGain();
-    const filter = ctx.createBiquadFilter();
-
-    // Muted low-pass filter
-    filter.type = 'lowpass';
-    filter.frequency.setValueAtTime(240, now);
-    filter.frequency.exponentialRampToValueAtTime(80, now + 0.25);
-
-    osc.type = 'sine';
-    osc.frequency.setValueAtTime(130, now);
-    osc.frequency.exponentialRampToValueAtTime(45, now + 0.3);
-
-    gain.gain.setValueAtTime(0.35, now);
-    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.35);
-
-    osc.connect(filter);
-    filter.connect(gain);
-    gain.connect(ctx.destination);
-
-    osc.start(now);
-    osc.stop(now + 0.36);
-  } catch {}
+/**
+ * Disabled countdown tick (no-op)
+ */
+export function playFinalTick(): void {
+  // Pure wooden gavel audio only - no countdown tick
 }

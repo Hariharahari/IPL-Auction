@@ -7,8 +7,30 @@ export function setupSocketHandler(io: SocketIOServer) {
   const engine = AuctionEngine.getInstance();
 
   // Wire up state engine notifications to broadcast over Socket.io
-  engine.registerStateChangeCallback((roomCode, state, eventName, eventData) => {
-    io.to(`room_${roomCode}`).emit(eventName, eventData ?? state);
+  engine.registerStateChangeCallback((rawRoomCode, state, eventName, eventData) => {
+    const roomCode = rawRoomCode.toUpperCase();
+    const payload = eventData ?? state;
+
+    // Universal broadcast to all sockets in room (raw roomCode and prefixed room_<roomCode>)
+    io.to(roomCode).emit(eventName, payload);
+    io.to(`room_${roomCode}`).emit(eventName, payload);
+
+    // Broadcast compatibility aliases across the room
+    if (eventName === 'player:sold') {
+      io.to(roomCode).emit('auction:sold', payload);
+      io.to(`room_${roomCode}`).emit('auction:sold', payload);
+      io.to(roomCode).emit('teams:updated', { teams: state.teams });
+      io.to(`room_${roomCode}`).emit('teams:updated', { teams: state.teams });
+    } else if (eventName === 'player:unsold') {
+      io.to(roomCode).emit('auction:unsold', payload);
+      io.to(`room_${roomCode}`).emit('auction:unsold', payload);
+    } else if (eventName === 'player:nominated') {
+      io.to(roomCode).emit('auction:nominated', payload);
+      io.to(`room_${roomCode}`).emit('auction:nominated', payload);
+    } else if (eventName === 'bid:accepted') {
+      io.to(roomCode).emit('auction:bid', payload);
+      io.to(`room_${roomCode}`).emit('auction:bid', payload);
+    }
   });
 
   io.on('connection', (socket: Socket) => {
@@ -25,6 +47,7 @@ export function setupSocketHandler(io: SocketIOServer) {
       ) => {
         try {
           const room = engine.createRoom(data.hostId, data.hostName, socket.id, data.settings);
+          socket.join(room.roomCode);
           socket.join(`room_${room.roomCode}`);
           if (callback) callback({ success: true, roomCode: room.roomCode });
         } catch (err: unknown) {
@@ -33,6 +56,19 @@ export function setupSocketHandler(io: SocketIOServer) {
         }
       }
     );
+
+    // 1b. Universal Room Subscribe (Zero refresh required for Spectators & Viewers)
+    socket.on('room:subscribe', (data: { roomCode: string; userId?: string }) => {
+      if (!data?.roomCode) return;
+      const roomCode = data.roomCode.trim().toUpperCase();
+      socket.join(roomCode);
+      socket.join(`room_${roomCode}`);
+      const room = engine.getRoom(roomCode);
+      if (room) {
+        socket.emit('state:sync', room);
+        socket.emit('teams:updated', { teams: room.teams });
+      }
+    });
 
     // 2. Join Room & Room Presence
     socket.on(
@@ -47,6 +83,13 @@ export function setupSocketHandler(io: SocketIOServer) {
         },
         callback?: (res: { success: boolean; room?: unknown; user?: unknown; error?: string }) => void
       ) => {
+        const roomCode = (data.roomCode || '').trim().toUpperCase();
+        if (roomCode) {
+          // Immediately join universal broadcast channels so socket never misses events
+          socket.join(roomCode);
+          socket.join(`room_${roomCode}`);
+        }
+
         const result = await engine.joinRoom(
           data.roomCode,
           data.userId,
@@ -55,26 +98,36 @@ export function setupSocketHandler(io: SocketIOServer) {
           data.userEmail,
           data.teamAccessCode
         );
+
         if ('error' in result) {
+          const room = engine.getRoom(roomCode);
+          if (room) {
+            socket.emit('state:sync', room);
+            socket.emit('teams:updated', { teams: room.teams });
+          }
           if (callback) callback({ success: false, error: result.error });
           return;
         }
 
-        const roomCode = data.roomCode.toUpperCase();
-        socket.join(`room_${roomCode}`);
-
         // If user is already on a franchise, join team room as well
         if (result.user.franchiseCode) {
           socket.join(`room_${roomCode}_team_${result.user.franchiseCode}`);
+          socket.join(`${roomCode}_team_${result.user.franchiseCode}`);
         }
 
         // Direct state sync to ensure client immediately hydrates without delay
         socket.emit('state:sync', result.room);
+        socket.emit('teams:updated', { teams: result.room.teams });
 
         // Immediate authoritative lobby synchronization to ALL connected peers in the room
+        io.to(roomCode).emit('lobby:state_updated', { room: result.room, user: result.user });
         io.to(`room_${roomCode}`).emit('lobby:state_updated', { room: result.room, user: result.user });
+        io.to(roomCode).emit('room:participants_updated', { users: result.room.users, room: result.room });
         io.to(`room_${roomCode}`).emit('room:participants_updated', { users: result.room.users, room: result.room });
+        io.to(roomCode).emit('state:sync', result.room);
         io.to(`room_${roomCode}`).emit('state:sync', result.room);
+        io.to(roomCode).emit('teams:updated', { teams: result.room.teams });
+        io.to(`room_${roomCode}`).emit('teams:updated', { teams: result.room.teams });
 
         if (callback) {
           callback({
