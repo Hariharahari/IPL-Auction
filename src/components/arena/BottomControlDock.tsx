@@ -176,7 +176,7 @@ export const BottomControlDock: React.FC<BottomControlDockProps> = ({
       <div className="absolute inset-x-0 top-0 h-0.5 bg-gradient-to-r from-transparent via-amber-400/40 to-transparent pointer-events-none" />
 
       {/* LEFT GROUP: Media Controls (Mic, Camera, Virtual Cam) */}
-      <div className="flex items-center gap-1.5 sm:gap-2">
+      <div data-tour="comms-dock" className="flex items-center gap-1.5 sm:gap-2">
         {/* Mic Routing Toggle */}
         <div className="flex items-center bg-[#050922] p-1 rounded-xl border border-white/10" suppressHydrationWarning>
           <button
@@ -248,7 +248,7 @@ export const BottomControlDock: React.FC<BottomControlDockProps> = ({
       </div>
 
       {/* CENTER GROUP: Primary Auction Action */}
-      <div className="flex items-center gap-2 font-display" suppressHydrationWarning>
+      <div data-tour="primary-action" className="flex items-center gap-2 font-display" suppressHydrationWarning>
         {isMounted && isAuctioneerOrHost ? (
           /* AUCTIONEER ACTION SUITE */
           activePlayer ? (
@@ -444,6 +444,7 @@ export const BottomControlDock: React.FC<BottomControlDockProps> = ({
 
         {/* Teams & Purses Toggle Button */}
         <button
+          data-tour="teams-drawer-btn"
           onClick={() => setIsTeamsDrawerOpen(!isTeamsDrawerOpen)}
           className={`p-2.5 rounded-xl text-xs font-bold flex items-center gap-1.5 transition border cursor-pointer uppercase tracking-wider ${
             isTeamsDrawerOpen
@@ -458,6 +459,7 @@ export const BottomControlDock: React.FC<BottomControlDockProps> = ({
 
         {/* Chat Drawer Toggle Button */}
         <button
+          data-tour="chat-drawer-btn"
           onClick={() => {
             const nextState = !isChatDrawerOpen;
             setIsChatDrawerOpen(nextState);

@@ -21,9 +21,11 @@ import {
   Trophy,
   Volume2,
   VolumeX,
+  HelpCircle,
 } from 'lucide-react';
 import { useAuctionStore, syncConductedSessionsLocalStorage } from '@/store/auctionStore';
 import { ArenaErrorBoundary } from '@/components/ArenaErrorBoundary';
+import { ArenaTour } from '@/components/ArenaTour';
 import { VideoCallStrip } from '@/components/arena/VideoCallStrip';
 import { HeroPlayerStage } from '@/components/arena/HeroPlayerStage';
 import { BottomControlDock } from '@/components/arena/BottomControlDock';
@@ -86,8 +88,29 @@ export default function AuctionArenaPage() {
   const [isMounted, setIsMounted] = useState(false);
   const [isConcluding, setIsConcluding] = useState(false);
   const [isCompletionModalOpen, setIsCompletionModalOpen] = useState(false);
+  const [isTourOpen, setIsTourOpen] = useState(false);
   const [sfxMuted, setSfxMutedState] = useState(false);
   const [chatToast, setChatToast] = useState<{ senderName: string; text: string; channel: string } | null>(null);
+
+  const tourRole: 'AUCTIONEER' | 'TEAM' | 'SPECTATOR' = isAuctioneerOrHost
+    ? 'AUCTIONEER'
+    : franchiseCode
+    ? 'TEAM'
+    : 'SPECTATOR';
+
+  // Auto-launch walkthrough tour on first visit (after 600ms mount delay)
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    try {
+      const hasSeen = localStorage.getItem(`ipl_arena_tour_seen_${tourRole}`);
+      if (!hasSeen) {
+        const timer = setTimeout(() => {
+          setIsTourOpen(true);
+        }, 600);
+        return () => clearTimeout(timer);
+      }
+    } catch {}
+  }, [tourRole]);
 
   useEffect(() => {
     setSfxMutedState(isSfxMuted());
@@ -476,6 +499,7 @@ export default function AuctionArenaPage() {
           {/* Share Team PINs & Direct Links (Auctioneer / Host only) */}
           {isAuctioneerOrHost && (
             <button
+              data-tour="team-pins-btn"
               onClick={() => setIsShareCodesOpen(true)}
               className="ipl-slant flex items-center gap-1.5 px-3 py-1 text-xs font-display font-black ipl-gold-gradient text-slate-950 shadow-md transition transform hover:brightness-110 cursor-pointer uppercase tracking-wider"
               title="Share Franchise Access PINs & Direct Invite Links"
@@ -512,6 +536,7 @@ export default function AuctionArenaPage() {
 
           {/* Teams & Purses Drawer Toggle Button */}
           <button
+            data-tour="teams-drawer-btn"
             onClick={() => setIsTeamsDrawerOpen(!isTeamsDrawerOpen)}
             className={`flex items-center gap-1.5 px-3 py-1 rounded-lg text-xs font-display font-bold transition border cursor-pointer uppercase tracking-wider ${
               isTeamsDrawerOpen
@@ -575,6 +600,17 @@ export default function AuctionArenaPage() {
             <span className="hidden md:inline">{sfxMuted ? 'SFX OFF' : 'SFX'}</span>
           </button>
 
+          {/* Interactive Guided Arena Tour Replay Button */}
+          <button
+            type="button"
+            onClick={() => setIsTourOpen(true)}
+            className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-display font-bold bg-[#050922] hover:bg-[#0E1A4A] text-amber-300 border border-amber-500/30 transition cursor-pointer uppercase tracking-wider shadow"
+            title="Replay Interactive Guided Arena Tour"
+          >
+            <HelpCircle className="w-3.5 h-3.5 text-amber-400" />
+            <span className="hidden lg:inline">Tour</span>
+          </button>
+
           {/* Leave Auction Button (All participants) */}
           <button
             type="button"
@@ -614,13 +650,17 @@ export default function AuctionArenaPage() {
       {/* 2. MAIN CENTER STAGE + VIDEO CALL STRIP */}
       <main className="flex-1 min-h-0 relative flex flex-col overflow-hidden px-2 sm:px-4 py-2 gap-2">
         {/* Top Video Call Rail (Auctioneer + Connected Participants) */}
-        <VideoCallStrip />
+        <div data-tour="video-strip" className="w-full shrink-0">
+          <VideoCallStrip />
+        </div>
 
         {/* Center Hero Player Stage (Maximized Viewport Focus) */}
-        <HeroPlayerStage
-          onOpenCatalog={() => setIsCatalogOpen(true)}
-          onOpenCustomPlayer={() => setIsCustomOpen(true)}
-        />
+        <div data-tour="stage" className="flex-1 min-h-0 flex flex-col overflow-hidden">
+          <HeroPlayerStage
+            onOpenCatalog={() => setIsCatalogOpen(true)}
+            onOpenCustomPlayer={() => setIsCustomOpen(true)}
+          />
+        </div>
       </main>
 
       {/* 3. FLOATING BOTTOM CONTROL DOCK (Zoom/Meet Style h-16) */}
@@ -810,6 +850,14 @@ export default function AuctionArenaPage() {
         isAuctioneer={isAuctioneerOrHost}
         onViewReport={handleViewReportFromCompletion}
         onExitDashboard={handleExitDashboardFromCompletion}
+      />
+
+      {/* Interactive Guided Arena Tour */}
+      <ArenaTour
+        role={tourRole}
+        isOpen={isTourOpen}
+        onClose={() => setIsTourOpen(false)}
+        franchiseCode={franchiseCode}
       />
     </div>
     </ArenaErrorBoundary>
