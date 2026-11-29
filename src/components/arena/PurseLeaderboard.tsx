@@ -9,8 +9,13 @@ import { formatIndianCurrency } from '@/lib/utils';
 import { SquadDrawer } from './SquadDrawer';
 import { PlayingXIBuilderModal } from './PlayingXIBuilderModal';
 import { FranchiseLogo } from '@/components/common/FranchiseLogo';
+import { AudioEqualizer } from '@/components/common/AudioEqualizer';
 
-export const PurseLeaderboard: React.FC = () => {
+interface PurseLeaderboardProps {
+  speakingFranchises?: Set<FranchiseCode>;
+}
+
+export const PurseLeaderboard: React.FC<PurseLeaderboardProps> = ({ speakingFranchises }) => {
   const { room, role, isHost, franchiseCode: userFranchise, userId } = useAuctionStore();
   const isAuctioneer = role === 'AUCTIONEER' || isHost || room?.auctioneerId === userId;
   const highestBidderTeam = room?.highestBidderTeam;
@@ -45,6 +50,7 @@ export const PurseLeaderboard: React.FC = () => {
           {sortedTeams.map((team, index) => {
             const franchise = FRANCHISES[team.code];
             const isHighest = highestBidderTeam === team.code;
+            const isFranchiseSpeaking = speakingFranchises ? speakingFranchises.has(team.code) : false;
             const onlineMembers = Object.values(room.users).filter(
               (u) => u.franchiseCode === team.code && u.isOnline
             );
@@ -54,7 +60,9 @@ export const PurseLeaderboard: React.FC = () => {
                 key={team.code}
                 onClick={() => setSelectedFranchise(team.code)}
                 className={`p-2.5 rounded-xl border cursor-pointer transition-all duration-200 relative overflow-hidden group ${
-                  isHighest
+                  isFranchiseSpeaking
+                    ? 'bg-slate-950 border-emerald-400 ring-2 ring-emerald-400/40 shadow-lg shadow-emerald-500/10'
+                    : isHighest
                     ? 'bg-slate-950 border-amber-400 shadow-lg shadow-amber-500/10'
                     : 'bg-slate-950/70 border-slate-800/80 hover:border-slate-700 hover:bg-slate-900'
                 }`}
@@ -68,13 +76,28 @@ export const PurseLeaderboard: React.FC = () => {
                 <div className="pl-2 flex items-center justify-between">
                   {/* Left: Code, Name, Online presence */}
                   <div className="flex items-center gap-2.5">
-                    <FranchiseLogo code={team.code} size="sm" />
+                    <div className="relative">
+                      <FranchiseLogo code={team.code} size="sm" />
+                      {/* Pulsing Green Audio Badge when representative speaks */}
+                      {isFranchiseSpeaking && (
+                        <span className="absolute -top-1 -right-1 flex h-3 w-3" title="Representative speaking on stage">
+                          <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75" />
+                          <span className="relative inline-flex rounded-full h-3 w-3 bg-emerald-500 shadow-[0_0_8px_rgba(52,211,153,0.9)] border border-slate-950" />
+                        </span>
+                      )}
+                    </div>
 
                     <div>
                       <div className="flex items-center gap-1.5">
                         <span className="font-bold text-xs text-white group-hover:text-amber-400 transition">
                           {franchise.shortName}
                         </span>
+                        {isFranchiseSpeaking && (
+                          <span className="bg-emerald-500/20 text-emerald-300 border border-emerald-500/50 text-[8px] font-black px-1.5 py-0.2 rounded flex items-center gap-1 shadow animate-pulse">
+                            <AudioEqualizer />
+                            <span>LIVE</span>
+                          </span>
+                        )}
                         {isHighest && (
                           <span className="bg-amber-500 text-slate-950 text-[9px] font-black px-1.5 py-0.2 rounded-full uppercase tracking-tighter flex items-center gap-0.5 animate-pulse">
                             <Sparkles className="w-2.5 h-2.5" />

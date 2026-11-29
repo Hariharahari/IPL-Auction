@@ -39,9 +39,46 @@ class LiveKitClientService {
   private isConnecting = false;
   private currentRoomCode: string | null = null;
   private currentUserId: string | null = null;
+  private mainSpeakers: string[] = [];
+  private teamSpeakers: string[] = [];
+
+  private updateActiveSpeakers() {
+    const combined = Array.from(new Set([...this.mainSpeakers, ...this.teamSpeakers]));
+    this.notifySpeakerListeners(combined);
+  }
 
   public isConnected(): boolean {
     return !!this.mainRoom && this.mainRoom.state === 'connected';
+  }
+
+  public getMainRoom(): Room | null {
+    return this.mainRoom;
+  }
+
+  public getTeamRoom(): Room | null {
+    return this.teamRoom;
+  }
+
+  public getParticipant(identity: string): Participant | undefined {
+    if (this.mainRoom) {
+      if (this.mainRoom.localParticipant.identity === identity) {
+        return this.mainRoom.localParticipant;
+      }
+      const remote = this.mainRoom.getParticipantByIdentity(identity);
+      if (remote) return remote;
+    }
+    if (this.teamRoom) {
+      if (this.teamRoom.localParticipant.identity === identity) {
+        return this.teamRoom.localParticipant;
+      }
+      const remoteTeam = this.teamRoom.getParticipantByIdentity(identity);
+      if (remoteTeam) return remoteTeam;
+    }
+    return undefined;
+  }
+
+  public getLocalParticipant(): Participant | undefined {
+    return this.mainRoom?.localParticipant;
   }
 
   public getRemoteVideoTrack(userId: string): RemoteVideoTrack | undefined {
@@ -176,8 +213,8 @@ class LiveKitClientService {
       });
 
       main.on(RoomEvent.ActiveSpeakersChanged, (speakers: Participant[]) => {
-        const identities = speakers.map((s) => s.identity);
-        this.notifySpeakerListeners(identities);
+        this.mainSpeakers = speakers.map((s) => s.identity);
+        this.updateActiveSpeakers();
       });
 
       main.on(RoomEvent.Disconnected, () => {
@@ -230,6 +267,10 @@ class LiveKitClientService {
         });
 
         team.on(RoomEvent.ActiveSpeakersChanged, (speakers: Participant[]) => {
+          // Track team speakers
+          this.teamSpeakers = speakers.map((s) => s.identity);
+          this.updateActiveSpeakers();
+
           // Acoustic ducking: duck main room audio to 25% when teammate speaks
           const isTeamSpeaking = speakers.length > 0;
           this.remoteAudioElements.forEach((el) => {
@@ -373,7 +414,10 @@ class LiveKitClientService {
     this.publishedVideoTrack = null;
     this.currentRoomCode = null;
     this.currentUserId = null;
+    this.mainSpeakers = [];
+    this.teamSpeakers = [];
     this.notifyVideoListeners();
+    this.updateActiveSpeakers();
   }
 
   public disconnect(): void {
@@ -437,4 +481,50 @@ export function useLiveKitActiveSpeakers(): string[] {
   }, []);
 
   return speakers;
+}
+
+/**
+ * Hook to get a LiveKit Participant instance by identity
+ */
+export function useLiveKitParticipant(identity?: string): Participant | undefined {
+  const [participant, setParticipant] = useState<Participant | undefined>(
+    identity ? livekitClient.getParticipant(identity) : undefined
+  );
+
+  useEffect(() => {
+    if (!identity) {
+      setParticipant(undefined);
+      return;
+    }
+
+    setParticipant(livekitClient.getParticipant(identity));
+    const mainRoom = livekitClient.getMainRoom();
+    if (!mainRoom) return;
+
+    const handleUpdate = () => {
+      setParticipant(livekitClient.getParticipant(identity));
+    };
+
+    mainRoom.on(RoomEvent.ParticipantConnected, handleUpdate);
+    mainRoom.on(RoomEvent.ParticipantDisconnected, handleUpdate);
+    mainRoom.on(RoomEvent.Connected, handleUpdate);
+
+    const teamRoom = livekitClient.getTeamRoom();
+    if (teamRoom) {
+      teamRoom.on(RoomEvent.ParticipantConnected, handleUpdate);
+      teamRoom.on(RoomEvent.ParticipantDisconnected, handleUpdate);
+    }
+
+    return () => {
+      mainRoom.off(RoomEvent.ParticipantConnected, handleUpdate);
+      mainRoom.off(RoomEvent.ParticipantDisconnected, handleUpdate);
+      mainRoom.off(RoomEvent.Connected, handleUpdate);
+      if (teamRoom) {
+        teamRoom.off(RoomEvent.ParticipantConnected, handleUpdate);
+        teamRoom.off(RoomEvent.ParticipantDisconnected, handleUpdate);
+      }
+    };
+  }, [identity]);
+
+  return participant;
 }

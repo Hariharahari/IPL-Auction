@@ -3,13 +3,15 @@
 import React from 'react';
 import { X, Shield } from 'lucide-react';
 import { PurseLeaderboard } from './PurseLeaderboard';
+import { FranchiseCode } from '@/types/auction';
 
 interface TeamsDrawerProps {
   isOpen: boolean;
   onClose: () => void;
+  speakingFranchises?: Set<FranchiseCode>;
 }
 
-export const TeamsDrawer: React.FC<TeamsDrawerProps> = ({ isOpen, onClose }) => {
+export const TeamsDrawer: React.FC<TeamsDrawerProps> = ({ isOpen, onClose, speakingFranchises }) => {
   if (!isOpen) return null;
 
   return (
@@ -35,7 +37,7 @@ export const TeamsDrawer: React.FC<TeamsDrawerProps> = ({ isOpen, onClose }) => 
           </div>
           <button
             onClick={onClose}
-            className="p-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-400 hover:text-white transition"
+            className="p-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-400 hover:text-white transition cursor-pointer"
           >
             <X className="w-4 h-4" />
           </button>
@@ -43,7 +45,7 @@ export const TeamsDrawer: React.FC<TeamsDrawerProps> = ({ isOpen, onClose }) => 
 
         {/* Content Body */}
         <div className="flex-1 overflow-y-auto p-4">
-          <PurseLeaderboard />
+          <PurseLeaderboard speakingFranchises={speakingFranchises} />
         </div>
       </div>
     </div>

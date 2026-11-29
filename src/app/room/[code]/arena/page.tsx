@@ -38,9 +38,10 @@ import { AuctionCompletionModal } from '@/components/arena/AuctionCompletionModa
 import { FRANCHISES, FRANCHISE_LIST } from '@/data/franchises';
 import { FranchiseCode } from '@/types/auction';
 import { FranchiseLogo } from '@/components/common/FranchiseLogo';
-import { livekitClient } from '@/lib/livekitClient';
+import { livekitClient, useLiveKitActiveSpeakers } from '@/lib/livekitClient';
 import { getStoredUser } from '@/lib/utils';
 import { isSfxMuted, toggleSfxMuted } from '@/lib/auctionSounds';
+import { AudioEqualizer } from '@/components/common/AudioEqualizer';
 
 export default function AuctionArenaPage() {
   const params = useParams();
@@ -96,6 +97,71 @@ export default function AuctionArenaPage() {
     window.addEventListener('ipl_sfx_mute_changed', handleMuteChange);
     return () => window.removeEventListener('ipl_sfx_mute_changed', handleMuteChange);
   }, []);
+
+  // Track active speakers across Main Stage and Team Huddle
+  const activeSpeakers = useLiveKitActiveSpeakers();
+  const [activeSpeakerData, setActiveSpeakerData] = useState<{
+    badge: string;
+    name: string;
+    franchiseCode?: FranchiseCode | null;
+    isAuctioneer: boolean;
+    extraCount?: number;
+  } | null>(null);
+
+  const hideTimerRef = React.useRef<NodeJS.Timeout | null>(null);
+
+  useEffect(() => {
+    if (activeSpeakers.length > 0) {
+      if (hideTimerRef.current) {
+        clearTimeout(hideTimerRef.current);
+        hideTimerRef.current = null;
+      }
+
+      const primaryId = activeSpeakers[0];
+      const isAuctioneer =
+        primaryId === room?.auctioneerId ||
+        primaryId === room?.hostId ||
+        room?.users[primaryId]?.role === 'AUCTIONEER';
+      const user = room?.users[primaryId];
+      const name = user?.name || (primaryId === userId ? `${userName} (You)` : 'Speaker');
+      const fCode = (user?.franchiseCode as FranchiseCode) || null;
+      const badge = isAuctioneer ? 'AUCTIONEER' : fCode || 'BROADCAST';
+
+      setActiveSpeakerData({
+        badge,
+        name,
+        franchiseCode: fCode,
+        isAuctioneer,
+        extraCount: activeSpeakers.length - 1,
+      });
+    } else {
+      // Automatically hide smoothly 600ms after speech stops so top bar stays clean during silence
+      if (activeSpeakerData && !hideTimerRef.current) {
+        hideTimerRef.current = setTimeout(() => {
+          setActiveSpeakerData(null);
+          hideTimerRef.current = null;
+        }, 600);
+      }
+    }
+
+    return () => {
+      if (hideTimerRef.current) {
+        clearTimeout(hideTimerRef.current);
+      }
+    };
+  }, [activeSpeakers, room?.users, room?.auctioneerId, room?.hostId, userId, userName, activeSpeakerData]);
+
+  // Set of currently speaking franchises for TeamsDrawer
+  const speakingFranchises = React.useMemo(() => {
+    const set = new Set<FranchiseCode>();
+    activeSpeakers.forEach((speakerId) => {
+      const u = room?.users[speakerId];
+      if (u?.franchiseCode) {
+        set.add(u.franchiseCode as FranchiseCode);
+      }
+    });
+    return set;
+  }, [activeSpeakers, room?.users]);
 
   const latestIncomingMessage = useAuctionStore((s) => s.latestIncomingMessage);
   const clearLatestIncomingMessage = useAuctionStore((s) => s.clearLatestIncomingMessage);
@@ -379,17 +445,56 @@ export default function AuctionArenaPage() {
           </div>
         </div>
 
-        {/* Center: TV Angled Lower-Third Sports Ticker */}
-        <div className="hidden md:flex items-center mx-3 flex-1 max-w-md lg:max-w-lg overflow-hidden">
-          <div className="ipl-slant w-full bg-[#050922]/90 border border-amber-500/30 px-4 py-1 flex items-center gap-2 text-xs shadow-inner">
-            <span className="w-2 h-2 rounded-full bg-emerald-400 shrink-0 animate-ping" />
-            <span className="font-display font-black text-amber-400 uppercase tracking-widest text-[11px] shrink-0">
-              LATEST:
-            </span>
-            <span className="text-slate-200 font-sans truncate text-xs">
-              {room?.lastActionMessage || 'LIVE STAGE ACTIVE • READY FOR FRANCHISE BIDS'}
-            </span>
-          </div>
+        {/* Center: Live Speaker Pill OR TV Angled Lower-Third Sports Ticker */}
+        <div className="flex items-center mx-2 sm:mx-3 flex-1 max-w-md lg:max-w-lg overflow-hidden justify-center md:justify-start">
+          {activeSpeakerData ? (
+            <div className="ipl-slant w-full bg-[#05172A]/95 border-2 border-emerald-400 px-3 py-1 flex items-center justify-between gap-2 text-xs shadow-[0_0_18px_rgba(52,211,153,0.45)] transition-all duration-300 animate-in fade-in">
+              <div className="flex items-center gap-2 truncate">
+                {activeSpeakerData.isAuctioneer ? (
+                  <span className="bg-amber-400 text-slate-950 font-display font-black text-[10px] px-1.5 py-0.2 rounded uppercase tracking-wider flex items-center gap-1 shadow shrink-0">
+                    <Gavel className="w-2.5 h-2.5" />
+                    AUCTIONEER
+                  </span>
+                ) : activeSpeakerData.franchiseCode ? (
+                  <div className="flex items-center gap-1 bg-slate-900 px-1.5 py-0.2 rounded border border-white/10 shrink-0">
+                    <FranchiseLogo code={activeSpeakerData.franchiseCode} size="xs" />
+                    <span className="font-display font-black text-xs text-white uppercase tracking-wider">
+                      {activeSpeakerData.franchiseCode}
+                    </span>
+                  </div>
+                ) : (
+                  <span className="bg-slate-800 text-slate-300 font-display font-bold text-[10px] px-1.5 py-0.2 rounded uppercase shrink-0">
+                    {activeSpeakerData.badge}
+                  </span>
+                )}
+
+                <span className="text-slate-400 font-bold">•</span>
+
+                <span className="font-display font-bold text-xs text-white truncate flex items-center gap-1">
+                  <span>{activeSpeakerData.name}</span>
+                  {activeSpeakerData.extraCount && activeSpeakerData.extraCount > 0 ? (
+                    <span className="text-slate-400 font-normal">+{activeSpeakerData.extraCount}</span>
+                  ) : null}
+                  <span className="text-emerald-400 font-sans font-normal text-[11px] lowercase opacity-95">
+                    speaking
+                  </span>
+                </span>
+              </div>
+
+              {/* Animated 3-bar green waveform equalizer */}
+              <AudioEqualizer />
+            </div>
+          ) : (
+            <div className="hidden md:flex ipl-slant w-full bg-[#050922]/90 border border-amber-500/30 px-4 py-1 items-center gap-2 text-xs shadow-inner transition-all duration-300">
+              <span className="w-2 h-2 rounded-full bg-emerald-400 shrink-0 animate-ping" />
+              <span className="font-display font-black text-amber-400 uppercase tracking-widest text-[11px] shrink-0">
+                LATEST:
+              </span>
+              <span className="text-slate-200 font-sans truncate text-xs">
+                {room?.lastActionMessage || 'LIVE STAGE ACTIVE • READY FOR FRANCHISE BIDS'}
+              </span>
+            </div>
+          )}
         </div>
 
         {/* Right: Controls & Identity */}
@@ -562,6 +667,7 @@ export default function AuctionArenaPage() {
       <TeamsDrawer
         isOpen={isTeamsDrawerOpen}
         onClose={() => setIsTeamsDrawerOpen(false)}
+        speakingFranchises={speakingFranchises}
       />
 
       {/* Right Drawer: Live Chat */}
