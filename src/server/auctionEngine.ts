@@ -807,6 +807,10 @@ export class AuctionEngine {
    */
   public isAuctioneerAuthorized(room: AuctionRoomState, auctioneerId: string): boolean {
     if (!room) return false;
+    const isSolo = (room.roomCode || room.code || '').startsWith('SOLO') || room.hostId.startsWith('solo_');
+    if (isSolo) {
+      return true;
+    }
     if (!room.auctioneerId || room.auctioneerId === 'system_host' || room.hostId === 'system_host') {
       room.auctioneerId = auctioneerId;
       if (room.hostId === 'system_host') room.hostId = auctioneerId;
@@ -1019,7 +1023,12 @@ export class AuctionEngine {
     }
 
     if (candidates.length === 0) {
-      return { success: false, error: 'No upcoming or deferred players left in this pool. Upload more players via Excel.' };
+      room.lastActionMessage = 'All players in catalog auctioned. Click End Auction to lock final squads.';
+      this.notify(roomCode, 'auction:pool_completed', {
+        message: 'All players in catalog auctioned. Click End Auction to lock final squads and archive session.',
+      });
+      this.notify(roomCode, 'state:sync', room);
+      return { success: false, error: 'All players in catalog auctioned. Click End Auction to lock final squads.' };
     }
 
     const isRandom = options?.mode !== 'SEQUENTIAL';

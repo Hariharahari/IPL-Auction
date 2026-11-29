@@ -211,7 +211,12 @@ export async function GET(req: NextRequest) {
       if (searchCode && code !== searchCode) return;
 
       const existing = sessionMap.get(code);
-      if (!existing || (existing.status !== 'Completed' && s.status === 'Completed')) {
+      if (
+        !existing ||
+        (existing.status !== 'Completed' && s.status === 'Completed') ||
+        ((s.soldCount || 0) > (existing.soldCount || 0)) ||
+        ((s.updatedAt || 0) > (existing.updatedAt || 0) && existing.status !== 'Completed')
+      ) {
         sessionMap.set(code, {
           roomCode: s.roomCode,
           mode: s.mode,

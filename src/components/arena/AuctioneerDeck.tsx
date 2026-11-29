@@ -31,7 +31,7 @@ import {
   Check,
   Crown,
 } from 'lucide-react';
-import { useAuctionStore } from '@/store/auctionStore';
+import { useAuctionStore, syncConductedSessionsLocalStorage } from '@/store/auctionStore';
 import { FranchiseCode, Player, PlayerRole, PlayerSet, PlayerStatus } from '@/types/auction';
 import { formatIndianCurrency, getStoredUser } from '@/lib/utils';
 import { FRANCHISE_LIST, FRANCHISES } from '@/data/franchises';
@@ -170,11 +170,21 @@ export const AuctioneerDeck: React.FC = () => {
     isEndingRef.current = true;
     setIsEnding(true);
     try {
-      const activeRoomCode = room?.roomCode || room?.code || '';
+      const activeRoomCode =
+        room?.roomCode ||
+        room?.code ||
+        (typeof window !== 'undefined' ? localStorage.getItem('ipl_active_room_code') : '') ||
+        '';
+
       if (typeof window !== 'undefined' && activeRoomCode) {
         localStorage.removeItem('ipl_active_room_code');
         localStorage.setItem('ipl_auction_ended', activeRoomCode);
       }
+
+      if (room) {
+        syncConductedSessionsLocalStorage(room, true);
+      }
+
       const user = getStoredUser();
       const isRetainedStar = (p: { isRetained?: boolean; set?: string; id?: string }) =>
         p.isRetained === true || p.set === 'Retained' || p.id?.startsWith('ret_');

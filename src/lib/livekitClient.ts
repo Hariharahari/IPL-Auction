@@ -41,10 +41,22 @@ class LiveKitClientService {
   private currentUserId: string | null = null;
   private mainSpeakers: string[] = [];
   private teamSpeakers: string[] = [];
+  private currentActiveSpeakers: string[] = [];
 
   private updateActiveSpeakers() {
-    const combined = Array.from(new Set([...this.mainSpeakers, ...this.teamSpeakers]));
-    this.notifySpeakerListeners(combined);
+    const nextSet = Array.from(new Set([...this.mainSpeakers, ...this.teamSpeakers])).sort();
+    if (
+      nextSet.length === this.currentActiveSpeakers.length &&
+      nextSet.every((id, idx) => id === this.currentActiveSpeakers[idx])
+    ) {
+      return; // Avoid unnecessary re-renders when active speaker list hasn't changed
+    }
+    this.currentActiveSpeakers = nextSet;
+    this.notifySpeakerListeners(this.currentActiveSpeakers);
+  }
+
+  public getActiveSpeakers(): string[] {
+    return this.currentActiveSpeakers;
   }
 
   public isConnected(): boolean {
@@ -416,8 +428,9 @@ class LiveKitClientService {
     this.currentUserId = null;
     this.mainSpeakers = [];
     this.teamSpeakers = [];
+    this.currentActiveSpeakers = [];
     this.notifyVideoListeners();
-    this.updateActiveSpeakers();
+    this.notifySpeakerListeners([]);
   }
 
   public disconnect(): void {
@@ -472,7 +485,7 @@ export function useRemoteVideoTracks(): Map<string, RemoteVideoTrack> {
  * Hook to get active speaker identities
  */
 export function useLiveKitActiveSpeakers(): string[] {
-  const [speakers, setSpeakers] = useState<string[]>([]);
+  const [speakers, setSpeakers] = useState<string[]>(() => livekitClient.getActiveSpeakers());
 
   useEffect(() => {
     return livekitClient.subscribeActiveSpeakers((newSpeakers) => {

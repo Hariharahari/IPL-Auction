@@ -94,10 +94,12 @@ export const ConductedAuctionsReport: React.FC<ConductedAuctionsReportProps> = (
 
       if (typeof window !== 'undefined') {
         try {
+          const map = new Map<string, SessionSummaryItem>();
+          allSessions.forEach((s) => map.set(s.roomCode.toUpperCase(), s));
+
+          // 1. Overlay localStorage conducted sessions list
           const localSaved = JSON.parse(localStorage.getItem('ipl_conducted_sessions') || '[]');
           if (Array.isArray(localSaved) && localSaved.length > 0) {
-            const map = new Map<string, SessionSummaryItem>();
-            allSessions.forEach((s) => map.set(s.roomCode.toUpperCase(), s));
             localSaved.forEach((s) => {
               if (s && s.roomCode) {
                 const code = s.roomCode.toUpperCase();
@@ -105,14 +107,83 @@ export const ConductedAuctionsReport: React.FC<ConductedAuctionsReportProps> = (
                 if (
                   !existing ||
                   (existing.status !== 'Completed' && s.status === 'Completed') ||
-                  ((s.soldCount || 0) > (existing.soldCount || 0))
+                  ((s.soldCount || 0) > (existing.soldCount || 0)) ||
+                  ((s.updatedAt || 0) > (existing.updatedAt || 0) && existing.status !== 'Completed')
                 ) {
                   map.set(code, s);
                 }
               }
             });
-            allSessions = Array.from(map.values()).sort((a, b) => b.updatedAt - a.updatedAt);
           }
+
+          // 2. Active / ended room recovery probe (guarantee recent room is never lost)
+          const recentEnded = localStorage.getItem('ipl_auction_ended')?.trim().toUpperCase();
+          const recentActive = localStorage.getItem('ipl_active_room_code')?.trim().toUpperCase();
+          const probeCodes = Array.from(new Set([recentEnded, recentActive].filter(Boolean) as string[]));
+
+          for (const probeCode of probeCodes) {
+            const existing = map.get(probeCode);
+            if (!existing || existing.status !== 'Completed' || (existing.soldCount || 0) === 0) {
+              try {
+                const rRes = await fetch(`/api/room/${probeCode}`, { cache: 'no-store' });
+                if (rRes.ok) {
+                  const rData = await rRes.json();
+                  if (rData.success && rData.room) {
+                    const r = rData.room;
+                    const isRetainedStar = (p: any) =>
+                      p.isRetained === true || p.set === 'Retained' || p.id?.startsWith('ret_');
+                    const cleanSold = (r.soldHistory || []).filter((p: any) => !isRetainedStar(p));
+                    const cleanUnsold = r.unsoldHistory || [];
+                    const totalSpent = cleanSold.reduce(
+                      (sum: number, p: any) => sum + (p.soldAmount || 0),
+                      0
+                    );
+                    const isSolo =
+                      probeCode.startsWith('SOLO') || r.hostId?.startsWith('solo_');
+
+                    const participatingTeams = Array.from(
+                      new Set([
+                        ...Object.keys(r.teams || {}),
+                        ...cleanSold.map((p: any) => p.soldTo).filter(Boolean),
+                      ])
+                    );
+
+                    const recoveredItem: SessionSummaryItem = {
+                      roomCode: probeCode,
+                      mode: isSolo ? 'Solo Test' : 'Multiplayer',
+                      status: r.phase === 'COMPLETED' ? 'Completed' : 'In Progress',
+                      phase: r.phase || 'COMPLETED',
+                      soldCount: cleanSold.length,
+                      unsoldCount: cleanUnsold.length,
+                      totalAuctioned: cleanSold.length + cleanUnsold.length,
+                      totalSpentLakhs: totalSpent,
+                      totalPlayers:
+                        r.allPlayers?.length || cleanSold.length + cleanUnsold.length,
+                      participatingTeams:
+                        participatingTeams.length > 0
+                          ? participatingTeams
+                          : ['CSK', 'MI', 'RCB', 'KKR', 'SRH'],
+                      lastActionMessage: r.lastActionMessage || 'Session restored',
+                      updatedAt: Date.now(),
+                      createdAt: Date.now(),
+                      formattedDate: new Intl.DateTimeFormat('en-US', {
+                        month: 'short',
+                        day: 'numeric',
+                        year: 'numeric',
+                        hour: 'numeric',
+                        minute: 'numeric',
+                        hour12: true,
+                      }).format(new Date()),
+                    };
+
+                    map.set(probeCode, recoveredItem);
+                  }
+                }
+              } catch {}
+            }
+          }
+
+          allSessions = Array.from(map.values()).sort((a, b) => b.updatedAt - a.updatedAt);
         } catch {}
       }
 
@@ -491,12 +562,22 @@ export const ConductedAuctionsReport: React.FC<ConductedAuctionsReportProps> = (
               <p className="font-bold text-sm text-slate-300">Loading conducted auction sessions...</p>
             </div>
           ) : filteredSessions.length === 0 ? (
-            <div className="col-span-full py-16 text-center text-slate-500 bg-slate-900/40 rounded-2xl border border-slate-800">
-              <Trophy className="w-10 h-10 mx-auto mb-2 opacity-30 text-amber-400" />
+            <div className="col-span-full py-16 text-center text-slate-500 bg-slate-900/40 rounded-2xl border border-slate-800 space-y-3">
+              <Trophy className="w-10 h-10 mx-auto opacity-30 text-amber-400" />
               <p className="font-bold text-sm text-slate-300">No matching auction sessions found</p>
-              <p className="text-xs text-slate-500 mt-1">
+              <p className="text-xs text-slate-500 max-w-sm mx-auto">
                 Conduct an auction in Solo Test or create a Multiplayer room to see it archived here.
               </p>
+              <div className="pt-2">
+                <button
+                  onClick={fetchSessionsList}
+                  disabled={isSessionsLoading}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-black text-xs transition shadow-md shadow-amber-500/20 cursor-pointer"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${isSessionsLoading ? 'animate-spin' : ''}`} />
+                  <span>Scan & Refresh Sessions</span>
+                </button>
+              </div>
             </div>
           ) : (
             filteredSessions.map((s) => (

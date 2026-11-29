@@ -5,7 +5,7 @@ const SFX_MUTE_KEY = 'ipl_sfx_muted';
 
 let audioCtx: AudioContext | null = null;
 
-function getAudioContext(): AudioContext | null {
+export function getSharedAudioContext(): AudioContext | null {
   if (typeof window === 'undefined') return null;
   try {
     if (!audioCtx) {
@@ -23,6 +23,10 @@ function getAudioContext(): AudioContext | null {
   } catch {
     return null;
   }
+}
+
+function getAudioContext(): AudioContext | null {
+  return getSharedAudioContext();
 }
 
 export function isSfxMuted(): boolean {

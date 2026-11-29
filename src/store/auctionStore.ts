@@ -153,6 +153,90 @@ interface AuctionStoreState {
   sendChatMessage: (content: string, channel: 'GLOBAL' | FranchiseCode) => void;
 }
 
+export function syncConductedSessionsLocalStorage(
+  room: AuctionRoomState | null | undefined,
+  isCompletedExplicit?: boolean
+): void {
+  if (typeof window === 'undefined' || !room) return;
+  const code = (room.roomCode || room.code || '').trim().toUpperCase();
+  if (!code) return;
+
+  try {
+    const isRetainedStar = (p: { isRetained?: boolean; set?: string; id?: string }) =>
+      p.isRetained === true || p.set === 'Retained' || p.id?.startsWith('ret_');
+    const cleanSold = (room.soldHistory || []).filter((p) => !isRetainedStar(p));
+    const cleanUnsold = room.unsoldHistory || [];
+    const totalSpentLakhs = cleanSold.reduce((sum, p) => sum + (p.soldAmount || 0), 0);
+    const isSolo = code.startsWith('SOLO') || room.hostId?.startsWith('solo_');
+    const isCompleted = isCompletedExplicit || room.phase === 'COMPLETED';
+
+    const existingRaw = localStorage.getItem('ipl_conducted_sessions') || '[]';
+    let existingList: any[] = [];
+    try {
+      existingList = JSON.parse(existingRaw);
+      if (!Array.isArray(existingList)) existingList = [];
+    } catch {
+      existingList = [];
+    }
+
+    const participatingTeams = Array.from(
+      new Set([
+        ...Object.keys(room.teams || {}),
+        ...cleanSold.map((p) => p.soldTo).filter(Boolean),
+      ])
+    );
+
+    const user = getStoredUser();
+
+    const sessionSummary = {
+      roomCode: code,
+      mode: isSolo ? 'Solo Test' : 'Multiplayer',
+      status: isCompleted ? 'Completed' : 'In Progress',
+      phase: isCompleted ? 'COMPLETED' : room.phase,
+      soldCount: cleanSold.length,
+      unsoldCount: cleanUnsold.length,
+      totalAuctioned: cleanSold.length + cleanUnsold.length,
+      totalSpentLakhs,
+      totalPlayers: room.allPlayers?.length || cleanSold.length + cleanUnsold.length,
+      participatingTeams: participatingTeams.length > 0 ? participatingTeams : ['CSK', 'MI', 'RCB', 'KKR', 'SRH'],
+      lastActionMessage: room.lastActionMessage || 'Live auction active',
+      updatedAt: Date.now(),
+      createdAt: Date.now(),
+      formattedDate: new Intl.DateTimeFormat('en-US', {
+        month: 'short',
+        day: 'numeric',
+        year: 'numeric',
+        hour: 'numeric',
+        minute: 'numeric',
+        hour12: true,
+      }).format(new Date()),
+      soldPlayers: cleanSold,
+      unsoldPlayers: cleanUnsold,
+      squads: room.teams || {},
+      bidHistory: room.bidHistory || [],
+      hostEmail: user.userEmail || null,
+      hostName: user.userName || 'Auctioneer',
+    };
+
+    const existingIndex = existingList.findIndex((s) => s.roomCode?.toUpperCase() === code);
+    if (existingIndex >= 0) {
+      const existing = existingList[existingIndex];
+      sessionSummary.createdAt = existing.createdAt || sessionSummary.createdAt;
+      if (existing.status === 'Completed' && !isCompletedExplicit && room.phase !== 'COMPLETED') {
+        sessionSummary.status = 'Completed';
+        sessionSummary.phase = 'COMPLETED';
+      }
+      existingList[existingIndex] = sessionSummary;
+    } else {
+      existingList.unshift(sessionSummary);
+    }
+
+    localStorage.setItem('ipl_conducted_sessions', JSON.stringify(existingList));
+  } catch (err) {
+    console.warn('[syncConductedSessionsLocalStorage] error:', err);
+  }
+}
+
 export const useAuctionStore = create<AuctionStoreState>((set, get) => {
   const session = getStoredUser();
 
@@ -371,6 +455,8 @@ export const useAuctionStore = create<AuctionStoreState>((set, get) => {
         const isAuctioneer = updatedRoom.auctioneerId === currentUserId || (myUser && myUser.role === 'AUCTIONEER');
         const isHost = updatedRoom.hostId === currentUserId || (myUser && myUser.isHost);
 
+        syncConductedSessionsLocalStorage(updatedRoom);
+
         set({
           room: updatedRoom,
           role: isAuctioneer ? 'AUCTIONEER' : myUser ? myUser.role : get().role,
@@ -388,6 +474,8 @@ export const useAuctionStore = create<AuctionStoreState>((set, get) => {
           const myUser = data.room.users[currentUserId];
           const isAuctioneer = data.room.auctioneerId === currentUserId || (myUser && myUser.role === 'AUCTIONEER');
           const isHost = data.room.hostId === currentUserId || (myUser && myUser.isHost);
+
+          syncConductedSessionsLocalStorage(data.room);
 
           set({
             room: data.room,
@@ -542,6 +630,7 @@ export const useAuctionStore = create<AuctionStoreState>((set, get) => {
         });
 
         const currentRoomCode = get().roomCode || code;
+        syncConductedSessionsLocalStorage(get().room);
         if (currentRoomCode) {
           fetch(`/api/auctions/${currentRoomCode}/lot`, {
             method: 'POST',
@@ -577,6 +666,7 @@ export const useAuctionStore = create<AuctionStoreState>((set, get) => {
         });
 
         const currentRoomCode = get().roomCode || code;
+        syncConductedSessionsLocalStorage(get().room);
         if (currentRoomCode && payload?.player) {
           fetch(`/api/auctions/${currentRoomCode}/lot`, {
             method: 'POST',
@@ -603,12 +693,15 @@ export const useAuctionStore = create<AuctionStoreState>((set, get) => {
             },
           };
         });
+        syncConductedSessionsLocalStorage(get().room);
       });
 
       socket.on('auction:ended', () => {
         set((state) => {
           if (!state.room) return {};
-          return { room: { ...state.room, phase: 'COMPLETED' } };
+          const updated = { ...state.room, phase: 'COMPLETED' as const };
+          syncConductedSessionsLocalStorage(updated, true);
+          return { room: updated };
         });
       });
 
@@ -622,6 +715,7 @@ export const useAuctionStore = create<AuctionStoreState>((set, get) => {
               const myUser = data.room.users?.[currentUserId];
               const isAuctioneer = data.room.auctioneerId === currentUserId || (myUser && myUser.role === 'AUCTIONEER');
               const isHost = data.room.hostId === currentUserId || (myUser && myUser.isHost);
+              syncConductedSessionsLocalStorage(data.room);
               set({
                 room: data.room,
                 role: isAuctioneer ? 'AUCTIONEER' : myUser ? myUser.role : get().role,
@@ -895,6 +989,9 @@ export const useAuctionStore = create<AuctionStoreState>((set, get) => {
       const socket = getSocket();
       const { roomCode, userId, room } = get();
       if (!roomCode) return { success: false, error: 'No active room' };
+
+      // Immediately backup locally as completed
+      syncConductedSessionsLocalStorage(room, true);
 
       // Strictly await POST /api/auctions/[roomCode]/complete before completing socket
       try {

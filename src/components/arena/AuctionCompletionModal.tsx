@@ -19,6 +19,7 @@ import { AuctionRoomState, BoughtPlayer, FranchiseCode } from '@/types/auction';
 import { FRANCHISES, FRANCHISE_LIST } from '@/data/franchises';
 import { FranchiseLogo } from '@/components/common/FranchiseLogo';
 import { formatIndianCurrency } from '@/lib/utils';
+import { syncConductedSessionsLocalStorage } from '@/store/auctionStore';
 
 interface AuctionCompletionModalProps {
   isOpen: boolean;
@@ -40,6 +41,12 @@ export const AuctionCompletionModal: React.FC<AuctionCompletionModalProps> = ({
   onExitDashboard,
 }) => {
   const [hasDownloaded, setHasDownloaded] = useState(false);
+
+  React.useEffect(() => {
+    if (isOpen && room) {
+      syncConductedSessionsLocalStorage(room, true);
+    }
+  }, [isOpen, room]);
 
   if (!isOpen || !room) return null;
 

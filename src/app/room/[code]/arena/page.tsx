@@ -22,7 +22,8 @@ import {
   Volume2,
   VolumeX,
 } from 'lucide-react';
-import { useAuctionStore } from '@/store/auctionStore';
+import { useAuctionStore, syncConductedSessionsLocalStorage } from '@/store/auctionStore';
+import { ArenaErrorBoundary } from '@/components/ArenaErrorBoundary';
 import { VideoCallStrip } from '@/components/arena/VideoCallStrip';
 import { HeroPlayerStage } from '@/components/arena/HeroPlayerStage';
 import { BottomControlDock } from '@/components/arena/BottomControlDock';
@@ -40,7 +41,7 @@ import { FranchiseCode } from '@/types/auction';
 import { FranchiseLogo } from '@/components/common/FranchiseLogo';
 import { livekitClient, useLiveKitActiveSpeakers } from '@/lib/livekitClient';
 import { getStoredUser } from '@/lib/utils';
-import { isSfxMuted, toggleSfxMuted } from '@/lib/auctionSounds';
+import { isSfxMuted, toggleSfxMuted, getSharedAudioContext } from '@/lib/auctionSounds';
 import { AudioEqualizer } from '@/components/common/AudioEqualizer';
 
 export default function AuctionArenaPage() {
@@ -167,12 +168,11 @@ export default function AuctionArenaPage() {
   const clearLatestIncomingMessage = useAuctionStore((s) => s.clearLatestIncomingMessage);
   const resetUnreadChat = useAuctionStore((s) => s.resetUnreadChat);
 
-  // Soft Web Audio API notification chime for new chat messages
+  // Soft Web Audio API notification chime for new chat messages (reuses shared AudioContext)
   const playChatChime = () => {
     try {
-      const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
-      if (!AudioCtx) return;
-      const ctx = new AudioCtx();
+      const ctx = getSharedAudioContext();
+      if (!ctx) return;
       const osc = ctx.createOscillator();
       const gain = ctx.createGain();
       osc.type = 'sine';
@@ -245,50 +245,9 @@ export default function AuctionArenaPage() {
       if (typeof window !== 'undefined') {
         localStorage.removeItem('ipl_active_room_code');
         localStorage.setItem('ipl_auction_ended', roomCode);
-
-        try {
-          const existingRaw = localStorage.getItem('ipl_conducted_sessions') || '[]';
-          const existingList = JSON.parse(existingRaw);
-          const participatingTeams = Array.from(
-            new Set([
-              ...Object.keys(room?.teams || {}),
-              ...finalSold.map((p) => p.soldTo).filter(Boolean),
-            ])
-          );
-          const sessionSummary = {
-            roomCode: roomCode.toUpperCase(),
-            mode: isSolo ? 'Solo Test' : 'Multiplayer',
-            status: 'Completed',
-            phase: 'COMPLETED',
-            soldCount: finalSold.length,
-            unsoldCount: finalUnsold.length,
-            totalAuctioned: finalSold.length + finalUnsold.length,
-            totalSpentLakhs,
-            totalPlayers: (room?.allPlayers?.length || 0),
-            participatingTeams: participatingTeams.length > 0 ? participatingTeams : ['CSK', 'MI', 'RCB', 'KKR', 'SRH'],
-            lastActionMessage: '🏆 LIVE AUCTION OFFICIALLY CONCLUDED! All franchises and final squad rosters are locked.',
-            updatedAt: Date.now(),
-            createdAt: Date.now(),
-            formattedDate: new Intl.DateTimeFormat('en-US', {
-              month: 'short',
-              day: 'numeric',
-              year: 'numeric',
-              hour: 'numeric',
-              minute: 'numeric',
-              hour12: true,
-            }).format(new Date()),
-            soldPlayers: finalSold,
-            unsoldPlayers: finalUnsold,
-            squads: room?.teams || {},
-            bidHistory: room?.bidHistory || [],
-            hostEmail: user.userEmail || null,
-            hostName: user.userName || userName || 'Auctioneer',
-          };
-          const updatedList = [sessionSummary, ...existingList.filter((s: any) => s.roomCode !== roomCode.toUpperCase())];
-          localStorage.setItem('ipl_conducted_sessions', JSON.stringify(updatedList));
-        } catch (storageErr) {
-          console.warn('LocalStorage backup warning:', storageErr);
-        }
+      }
+      if (room) {
+        syncConductedSessionsLocalStorage(room, true);
       }
 
       // Strictly await the dedicated HTTP persistence endpoint
@@ -329,6 +288,9 @@ export default function AuctionArenaPage() {
       localStorage.removeItem('ipl_active_room_code');
       localStorage.setItem('ipl_auction_ended', roomCode || '');
     }
+    if (room) {
+      syncConductedSessionsLocalStorage(room, true);
+    }
     await leaveAuction();
     router.refresh();
     router.push('/conducted-auctions');
@@ -340,15 +302,21 @@ export default function AuctionArenaPage() {
       localStorage.removeItem('ipl_active_room_code');
       localStorage.setItem('ipl_auction_ended', roomCode || '');
     }
+    if (room) {
+      syncConductedSessionsLocalStorage(room, true);
+    }
     await leaveAuction();
     router.push('/');
   };
 
   useEffect(() => {
+    if (room) {
+      syncConductedSessionsLocalStorage(room, room.phase === 'COMPLETED');
+    }
     if (room?.phase === 'COMPLETED') {
       setIsCompletionModalOpen(true);
     }
-  }, [room?.phase]);
+  }, [room?.phase, room?.soldHistory?.length, room?.unsoldHistory?.length]);
 
   useEffect(() => {
     setIsMounted(true);
@@ -360,21 +328,26 @@ export default function AuctionArenaPage() {
     }
   }, [roomCode, initSocket]);
 
-  // Connect Broadcast-Grade LiveKit WebRTC for Audio & Video Transmission
+  const hasConnectedLiveKit = React.useRef(false);
+  // Connect Broadcast-Grade LiveKit WebRTC for Audio & Video Transmission (stabilized ref)
   useEffect(() => {
-    if (roomCode && userId && userName) {
-      livekitClient.connect({
-        roomCode,
-        userId,
-        userName,
-        role: isAuctioneerOrHost ? 'AUCTIONEER' : role,
-        franchiseCode: isAuctioneerOrHost ? null : franchiseCode,
-      });
-    }
+    if (!roomCode || !userId || !userName) return;
+    if (hasConnectedLiveKit.current) return;
+    hasConnectedLiveKit.current = true;
+
+    livekitClient.connect({
+      roomCode,
+      userId,
+      userName,
+      role: isAuctioneerOrHost ? 'AUCTIONEER' : role,
+      franchiseCode: isAuctioneerOrHost ? null : franchiseCode,
+    });
+
     return () => {
+      hasConnectedLiveKit.current = false;
       livekitClient.disconnect();
     };
-  }, [roomCode, userId, userName, role, isAuctioneerOrHost, franchiseCode]);
+  }, [roomCode, userId, userName]);
 
   // If user joins mid-auction as spectator with no franchise, prompt team picker modal once
   useEffect(() => {
@@ -399,8 +372,9 @@ export default function AuctionArenaPage() {
   const totalUnread = (unreadGlobalCount || 0) + (unreadTeamCount || 0);
 
   return (
-    <div className="h-screen max-h-screen min-h-screen overflow-hidden flex flex-col ipl-stadium-bg text-slate-100 select-none">
-      {/* 0. PERSISTENCE & FINALIZING OVERLAY (STAGE REMAINS OPEN, NEVER MINIMIZES) */}
+    <ArenaErrorBoundary roomCode={roomCode}>
+      <div className="h-screen max-h-screen min-h-screen overflow-hidden flex flex-col ipl-stadium-bg text-slate-100 select-none">
+        {/* 0. PERSISTENCE & FINALIZING OVERLAY (STAGE REMAINS OPEN, NEVER MINIMIZES) */}
       {isConcluding && (
         <div className="fixed inset-0 z-[100] bg-[#070D26]/95 backdrop-blur-md flex flex-col items-center justify-center gap-4 animate-in fade-in select-none">
           <div className="w-16 h-16 rounded-full border-4 border-amber-500/20 border-t-amber-400 animate-spin flex items-center justify-center">
@@ -838,5 +812,6 @@ export default function AuctionArenaPage() {
         onExitDashboard={handleExitDashboardFromCompletion}
       />
     </div>
+    </ArenaErrorBoundary>
   );
 }
