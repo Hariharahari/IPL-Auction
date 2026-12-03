@@ -32,8 +32,8 @@ export const SquadDrawer: React.FC<SquadDrawerProps> = ({
   onClose,
 }) => {
   const [showPlayingXI, setShowPlayingXI] = useState(false);
-  const { role, isHost, franchiseCode: userFranchise, userId, room } = useAuctionStore();
-  const isAuctioneer = role === 'AUCTIONEER' || isHost || room?.auctioneerId === userId;
+  const { franchiseCode: userFranchise, userId, room } = useAuctionStore();
+  const isAuctioneer = !!userId && room?.auctioneerId === userId;
   const canFormXI = !isAuctioneer && userFranchise === franchiseCode;
 
   if (!franchiseCode) return null;

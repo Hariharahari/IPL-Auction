@@ -76,7 +76,21 @@ export interface RoomUser {
   joinedAt: number;
   isOnline: boolean;
   handRaised?: boolean;
+  handRaiseOrder?: number | null;
   isTempAuctioneer?: boolean;
+}
+
+export interface HandRaiseEntry {
+  teamCode: FranchiseCode;
+  userId: string;
+  userName: string;
+  sequenceOrder: number; // Atomic incremental counter (1, 2, 3...) per active player
+}
+
+export interface BattlefieldState {
+  isActive: boolean;
+  contenders: HandRaiseEntry[]; // Top 2 active contenders in 1v1 voice battle
+  eliminatedTeams: FranchiseCode[];
 }
 
 export type AuctionPhase =
@@ -162,6 +176,9 @@ export interface AuctionRoomState {
   remainingTimeOnPause?: number;
   rtmState: RTMSituation | null;
   lastActionMessage?: string;
+  handRaiseCounter: number;
+  handRaiseQueue: HandRaiseEntry[];
+  battlefield: BattlefieldState;
 }
 
 export interface ChatMessage {

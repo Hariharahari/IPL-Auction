@@ -39,6 +39,8 @@ class LiveKitClientService {
   private isConnecting = false;
   private currentRoomCode: string | null = null;
   private currentUserId: string | null = null;
+  private currentRole: string | null = null;
+  private currentFranchiseCode: FranchiseCode | null = null;
   private mainSpeakers: string[] = [];
   private teamSpeakers: string[] = [];
   private currentActiveSpeakers: string[] = [];
@@ -140,11 +142,16 @@ class LiveKitClientService {
   public async connect(opts: ConnectOptions): Promise<void> {
     if (typeof window === 'undefined') return;
 
-    // Avoid duplicate connection to the same room
+    const nextRole = opts.role || 'SPECTATOR';
+    const nextFranchise = opts.franchiseCode || null;
+
+    // Avoid duplicate connection when room, identity, role, and franchise match
     if (
       this.isConnected() &&
       this.currentRoomCode === opts.roomCode &&
-      this.currentUserId === opts.userId
+      this.currentUserId === opts.userId &&
+      this.currentRole === nextRole &&
+      this.currentFranchiseCode === nextFranchise
     ) {
       return;
     }
@@ -156,6 +163,8 @@ class LiveKitClientService {
       this.cleanup();
       this.currentRoomCode = opts.roomCode;
       this.currentUserId = opts.userId;
+      this.currentRole = nextRole;
+      this.currentFranchiseCode = nextFranchise;
 
       console.log(`[LiveKit] Requesting tokens for room ${opts.roomCode}, user ${opts.userId}...`);
       const res = await fetch('/api/livekit/token', {
@@ -426,6 +435,8 @@ class LiveKitClientService {
     this.publishedVideoTrack = null;
     this.currentRoomCode = null;
     this.currentUserId = null;
+    this.currentRole = null;
+    this.currentFranchiseCode = null;
     this.mainSpeakers = [];
     this.teamSpeakers = [];
     this.currentActiveSpeakers = [];

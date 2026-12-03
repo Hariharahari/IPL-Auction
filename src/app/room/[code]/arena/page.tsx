@@ -28,6 +28,8 @@ import { ArenaErrorBoundary } from '@/components/ArenaErrorBoundary';
 import { ArenaTour } from '@/components/ArenaTour';
 import { VideoCallStrip } from '@/components/arena/VideoCallStrip';
 import { HeroPlayerStage } from '@/components/arena/HeroPlayerStage';
+import { BattlefieldPanel } from '@/components/arena/BattlefieldPanel';
+import { FranchiseGridPanel } from '@/components/arena/FranchiseGridPanel';
 import { BottomControlDock } from '@/components/arena/BottomControlDock';
 import { TeamsDrawer } from '@/components/arena/TeamsDrawer';
 import { ChatDrawer } from '@/components/arena/ChatDrawer';
@@ -58,9 +60,9 @@ export default function AuctionArenaPage() {
     userId,
     userName,
     role,
-    isHost,
     franchiseCode,
-    teamRole,
+    hasHydratedRoom,
+    hasJoinedSocket,
     initSocket,
     claimRole,
     leaveAuction,
@@ -69,11 +71,8 @@ export default function AuctionArenaPage() {
     unreadTeamCount,
   } = useAuctionStore();
 
-  const isAuctioneerOrHost =
-    role === 'AUCTIONEER' ||
-    isHost ||
-    room?.auctioneerId === userId ||
-    room?.hostId === userId;
+  // Strict reactive derivation: ONLY roomState.auctioneerId holds Auctioneer powers
+  const isAuctioneer = !!userId && room?.auctioneerId === userId;
 
   const [isTeamsDrawerOpen, setIsTeamsDrawerOpen] = useState(false);
   const [isChatDrawerOpen, setIsChatDrawerOpen] = useState(false);
@@ -92,15 +91,26 @@ export default function AuctionArenaPage() {
   const [sfxMuted, setSfxMutedState] = useState(false);
   const [chatToast, setChatToast] = useState<{ senderName: string; text: string; channel: string } | null>(null);
 
-  const tourRole: 'AUCTIONEER' | 'TEAM' | 'SPECTATOR' = isAuctioneerOrHost
+  const tourRole: 'AUCTIONEER' | 'TEAM' | 'SPECTATOR' = isAuctioneer
     ? 'AUCTIONEER'
     : franchiseCode
     ? 'TEAM'
     : 'SPECTATOR';
 
+  // Immediately revoke & close all auctioneer-only modals if gavel was transferred away
+  useEffect(() => {
+    if (!isAuctioneer) {
+      setIsShareCodesOpen(false);
+      setIsTempAuctioneerOpen(false);
+      setIsAwardModalOpen(false);
+      setIsCatalogOpen(false);
+      setIsCustomOpen(false);
+    }
+  }, [isAuctioneer]);
+
   // Auto-launch walkthrough tour on first visit (after 600ms mount delay)
   useEffect(() => {
-    if (typeof window === 'undefined') return;
+    if (typeof window === 'undefined' || !hasHydratedRoom || !room) return;
     try {
       const hasSeen = localStorage.getItem(`ipl_arena_tour_seen_${tourRole}`);
       if (!hasSeen) {
@@ -110,7 +120,7 @@ export default function AuctionArenaPage() {
         return () => clearTimeout(timer);
       }
     } catch {}
-  }, [tourRole]);
+  }, [tourRole, hasHydratedRoom, room]);
 
   useEffect(() => {
     setSfxMutedState(isSfxMuted());
@@ -351,34 +361,49 @@ export default function AuctionArenaPage() {
     }
   }, [roomCode, initSocket]);
 
-  const hasConnectedLiveKit = React.useRef(false);
-  // Connect Broadcast-Grade LiveKit WebRTC for Audio & Video Transmission (stabilized ref)
+  const livekitIdentityRef = React.useRef<string>('');
+  const effectiveRole = isAuctioneer ? 'AUCTIONEER' : role;
+  const effectiveFranchise = isAuctioneer ? null : franchiseCode;
+
+  // Connect Broadcast-Grade LiveKit WebRTC AFTER authoritative hydration, and re-sync cleanly on role/franchise change
   useEffect(() => {
-    if (!roomCode || !userId || !userName) return;
-    if (hasConnectedLiveKit.current) return;
-    hasConnectedLiveKit.current = true;
+    if (!hasHydratedRoom || !room || !roomCode || !userId || !userName) return;
+    const identityKey = `${roomCode}:${userId}:${effectiveRole}:${effectiveFranchise || 'NONE'}`;
+    if (livekitIdentityRef.current === identityKey) return;
+    livekitIdentityRef.current = identityKey;
 
     livekitClient.connect({
       roomCode,
       userId,
       userName,
-      role: isAuctioneerOrHost ? 'AUCTIONEER' : role,
-      franchiseCode: isAuctioneerOrHost ? null : franchiseCode,
+      role: effectiveRole,
+      franchiseCode: effectiveFranchise,
     });
+  }, [hasHydratedRoom, room, roomCode, userId, userName, effectiveRole, effectiveFranchise]);
 
+  // Clean disconnect on unmount
+  useEffect(() => {
     return () => {
-      hasConnectedLiveKit.current = false;
+      livekitIdentityRef.current = '';
       livekitClient.disconnect();
     };
-  }, [roomCode, userId, userName]);
+  }, []);
 
-  // If user joins mid-auction as spectator with no franchise, prompt team picker modal once
+  // Only prompt team picker modal after full hydration + socket join confirm user is a pure spectator
   useEffect(() => {
-    if (room && !franchiseCode && role === 'SPECTATOR' && !hasPromptedModal) {
+    if (
+      hasHydratedRoom &&
+      hasJoinedSocket &&
+      room &&
+      !franchiseCode &&
+      !isAuctioneer &&
+      role === 'SPECTATOR' &&
+      !hasPromptedModal
+    ) {
       setShowFranchiseModal(true);
       setHasPromptedModal(true);
     }
-  }, [room, franchiseCode, role, hasPromptedModal]);
+  }, [hasHydratedRoom, hasJoinedSocket, room, franchiseCode, isAuctioneer, role, hasPromptedModal]);
 
   const handleSelectFranchise = async (code: FranchiseCode) => {
     if (franchiseCode && franchiseCode !== code) {
@@ -393,6 +418,30 @@ export default function AuctionArenaPage() {
   const franchise = franchiseCode ? FRANCHISES[franchiseCode] : null;
   const activePlayer = room?.activePlayer;
   const totalUnread = (unreadGlobalCount || 0) + (unreadTeamCount || 0);
+
+  // Authoritative Hydration Guard: Do not render interactive controls before authoritative state hydrates
+  if (!isMounted || !hasHydratedRoom || !room) {
+    return (
+      <ArenaErrorBoundary roomCode={roomCode}>
+        <div className="h-screen min-h-screen flex flex-col items-center justify-center ipl-stadium-bg text-slate-100 gap-4 px-4 select-none">
+          <div className="w-16 h-16 rounded-full border-4 border-amber-500/20 border-t-amber-400 animate-spin flex items-center justify-center shadow-2xl">
+            <Trophy className="w-7 h-7 text-amber-400 animate-pulse" />
+          </div>
+          <div className="text-center">
+            <div className="ipl-slant inline-block px-4 py-1 ipl-gold-gradient text-slate-950 font-display font-black text-xs uppercase tracking-widest mb-2">
+              TATA IPL 2027 STUDIO
+            </div>
+            <h2 className="text-xl font-display font-extrabold text-white tracking-wide uppercase">
+              Synchronizing Live Room State...
+            </h2>
+            <p className="text-xs text-slate-400 mt-1 font-sans">
+              Restoring player on the block, hand-raise sequence, Battlefield contenders & franchise purses.
+            </p>
+          </div>
+        </div>
+      </ArenaErrorBoundary>
+    );
+  }
 
   return (
     <ArenaErrorBoundary roomCode={roomCode}>
@@ -496,8 +545,8 @@ export default function AuctionArenaPage() {
 
         {/* Right: Controls & Identity */}
         <div className="flex items-center gap-2 shrink-0">
-          {/* Share Team PINs & Direct Links (Auctioneer / Host only) */}
-          {isAuctioneerOrHost && (
+          {/* Share Team PINs & Direct Links (Strictly Auctioneer only) */}
+          {isAuctioneer && (
             <button
               data-tour="team-pins-btn"
               onClick={() => setIsShareCodesOpen(true)}
@@ -509,15 +558,16 @@ export default function AuctionArenaPage() {
             </button>
           )}
 
-          {/* Appoint Temp / Deputy Auctioneer (Auctioneer / Host only) */}
-          {isAuctioneerOrHost && (
+          {/* Transfer Role & Deputy Auctioneer (Strictly Auctioneer only) */}
+          {isAuctioneer && (
             <button
+              data-tour="transfer-role-btn"
               onClick={() => setIsTempAuctioneerOpen(true)}
               className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-display font-bold bg-[#070D26] hover:bg-[#0E1A4A] text-amber-300 border border-amber-500/30 transition cursor-pointer uppercase tracking-wider"
-              title="Appoint a Temporary Deputy Auctioneer or Transfer Gavel"
+              title="Transfer Auctioneer Role or Appoint Standby Deputy"
             >
               <Gavel className="w-3.5 h-3.5 text-amber-400" />
-              <span className="hidden lg:inline">Deputy</span>
+              <span className="hidden lg:inline">Transfer Role</span>
               {room?.tempAuctioneerId && (
                 <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
               )}
@@ -525,12 +575,10 @@ export default function AuctionArenaPage() {
           )}
 
           {/* Hand Raise Notice for Auctioneer in Top Bar */}
-          {isAuctioneerOrHost && Object.values(room?.users || {}).filter((u) => u.handRaised).length > 0 && (
+          {isAuctioneer && (room?.handRaiseQueue?.length || 0) > 0 && (
             <div className="flex items-center gap-1 bg-amber-400 text-slate-950 font-display font-black text-xs px-2.5 py-0.5 rounded-md animate-bounce shadow">
               <span>✋</span>
-              <span>
-                {Object.values(room?.users || {}).filter((u) => u.handRaised).length} Raised
-              </span>
+              <span>{room.handRaiseQueue.length} Queued</span>
             </div>
           )}
 
@@ -546,19 +594,8 @@ export default function AuctionArenaPage() {
             title="Open Franchise Purses & Squads Drawer"
           >
             <Shield className="w-3.5 h-3.5 text-amber-400" />
-            <span className="hidden sm:inline">Teams</span>
+            <span className="hidden sm:inline">Squads</span>
           </button>
-
-          {/* Claim Auctioneer Gavel for Host if desynced */}
-          {isAuctioneerOrHost && role !== 'AUCTIONEER' && (
-            <button
-              onClick={() => claimRole('AUCTIONEER', null)}
-              className="ipl-slant ipl-gold-gradient text-slate-950 font-display font-black text-xs px-3 py-1 flex items-center gap-1 transition uppercase tracking-wider"
-            >
-              <Gavel className="w-3.5 h-3.5" />
-              <span>Claim Gavel</span>
-            </button>
-          )}
 
           {/* User Identity Pill */}
           <div
@@ -574,7 +611,7 @@ export default function AuctionArenaPage() {
               {isMounted ? userName || 'Connecting...' : 'Connecting...'}
             </span>
             <span className="text-amber-400 font-display font-bold uppercase text-[10px]" suppressHydrationWarning>
-              ({isMounted ? (isAuctioneerOrHost ? 'AUCTIONEER' : franchise ? franchise.code : role) : 'SPECTATOR'})
+              ({isMounted ? (isAuctioneer ? 'AUCTIONEER' : franchise ? franchise.code : role) : 'SPECTATOR'})
             </span>
           </div>
 
@@ -622,8 +659,8 @@ export default function AuctionArenaPage() {
             <span className="hidden sm:inline">Leave</span>
           </button>
 
-          {/* Conclude Auction Button (Auctioneer only) */}
-          {isAuctioneerOrHost && (
+          {/* Conclude Auction Button (Strictly Auctioneer only) */}
+          {isAuctioneer && (
             <button
               type="button"
               onClick={(e) => handleConcludeAuction(e)}
@@ -647,19 +684,38 @@ export default function AuctionArenaPage() {
         </div>
       </header>
 
-      {/* 2. MAIN CENTER STAGE + VIDEO CALL STRIP */}
+      {/* 2. MAIN TWO-COLUMN ARENA (+ BATTLEFIELD CENTER) & VIDEO STRIP */}
       <main className="flex-1 min-h-0 relative flex flex-col overflow-hidden px-2 sm:px-4 py-2 gap-2">
         {/* Top Video Call Rail (Auctioneer + Connected Participants) */}
         <div data-tour="video-strip" className="w-full shrink-0">
           <VideoCallStrip />
         </div>
 
-        {/* Center Hero Player Stage (Maximized Viewport Focus) */}
-        <div data-tour="stage" className="flex-1 min-h-0 flex flex-col overflow-hidden">
-          <HeroPlayerStage
-            onOpenCatalog={() => setIsCatalogOpen(true)}
-            onOpenCustomPlayer={() => setIsCustomOpen(true)}
-          />
+        {/* Main 2-Column Arena with Center Battlefield & Hand-Raise Queue */}
+        <div className="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-12 gap-3 overflow-y-auto lg:overflow-hidden">
+          {/* LEFT COLUMN: Active Player on the Block */}
+          <div data-tour="stage" className="lg:col-span-5 min-h-[340px] lg:min-h-0 lg:h-full flex flex-col overflow-hidden">
+            <HeroPlayerStage
+              onOpenCatalog={() => setIsCatalogOpen(true)}
+              onOpenCustomPlayer={() => setIsCustomOpen(true)}
+            />
+          </div>
+
+          {/* CENTER STAGE: Battlefield (Top 2 Voice Battle) & Hand-Raise Sequence Queue */}
+          <div data-tour="battlefield" className="lg:col-span-3 min-h-[300px] lg:min-h-0 lg:h-full flex flex-col overflow-hidden">
+            <BattlefieldPanel
+              speakingFranchises={speakingFranchises}
+              onOpenAwardModal={() => setIsAwardModalOpen(true)}
+            />
+          </div>
+
+          {/* RIGHT COLUMN: 10 IPL Franchise Hover Cards Only */}
+          <div data-tour="team-grid" className="lg:col-span-4 min-h-[340px] lg:min-h-0 lg:h-full flex flex-col overflow-hidden">
+            <FranchiseGridPanel
+              speakingFranchises={speakingFranchises}
+              activeSpeakerIds={activeSpeakers}
+            />
+          </div>
         </div>
       </main>
 
@@ -699,25 +755,29 @@ export default function AuctionArenaPage() {
       />
 
       {/* 5. MODALS */}
-      {/* Auctioneer Award & Sold Modal */}
-      {activePlayer && isAwardModalOpen && (
+      {/* Auctioneer Award & Sold Modal (Strictly Auctioneer Only) */}
+      {isAuctioneer && activePlayer && isAwardModalOpen && (
         <AuctioneerAwardModal
           player={activePlayer}
           onClose={() => setIsAwardModalOpen(false)}
         />
       )}
 
-      {/* Player Nomination Catalog Modal */}
-      <CatalogModal
-        isOpen={isCatalogOpen}
-        onClose={() => setIsCatalogOpen(false)}
-      />
+      {/* Player Nomination Catalog Modal (Strictly Auctioneer Only) */}
+      {isAuctioneer && (
+        <CatalogModal
+          isOpen={isCatalogOpen}
+          onClose={() => setIsCatalogOpen(false)}
+        />
+      )}
 
-      {/* Add Custom Player Modal */}
-      <CustomPlayerModal
-        isOpen={isCustomOpen}
-        onClose={() => setIsCustomOpen(false)}
-      />
+      {/* Add Custom Player Modal (Strictly Auctioneer Only) */}
+      {isAuctioneer && (
+        <CustomPlayerModal
+          isOpen={isCustomOpen}
+          onClose={() => setIsCustomOpen(false)}
+        />
+      )}
 
       {/* Mid-Auction Franchise Table Selector Modal */}
       {showFranchiseModal && (
@@ -788,15 +848,15 @@ export default function AuctionArenaPage() {
       )}
 
       {/* Host Share Team Codes Modal */}
-      {isAuctioneerOrHost && (
+      {isAuctioneer && (
         <ShareTeamCodesModal
           isOpen={isShareCodesOpen}
           onClose={() => setIsShareCodesOpen(false)}
         />
       )}
 
-      {/* Appoint Deputy & Temporary Auctioneer Modal */}
-      {isAuctioneerOrHost && (
+      {/* Appoint Deputy & Transfer Auctioneer Role Modal */}
+      {isAuctioneer && (
         <TempAuctioneerModal
           isOpen={isTempAuctioneerOpen}
           onClose={() => setIsTempAuctioneerOpen(false)}
@@ -847,7 +907,7 @@ export default function AuctionArenaPage() {
         room={room}
         franchiseCode={franchiseCode}
         userName={userName || 'Participant'}
-        isAuctioneer={isAuctioneerOrHost}
+        isAuctioneer={isAuctioneer}
         onViewReport={handleViewReportFromCompletion}
         onExitDashboard={handleExitDashboardFromCompletion}
       />

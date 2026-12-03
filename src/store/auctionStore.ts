@@ -30,6 +30,8 @@ interface AuctionStoreState {
   roomCode: string | null;
   room: AuctionRoomState | null;
   isConnected: boolean;
+  hasHydratedRoom: boolean;
+  hasJoinedSocket: boolean;
   connectionError: string | null;
 
   // Real-time chat
@@ -84,7 +86,12 @@ interface AuctionStoreState {
     teamAccessCode?: string
   ) => Promise<{ success: boolean; error?: string }>;
   removeUser: (targetUserId: string) => Promise<{ success: boolean; error?: string }>;
-  toggleHandRaise: () => Promise<{ success: boolean; handRaised?: boolean; error?: string }>;
+  toggleHandRaise: () => Promise<{ success: boolean; handRaised?: boolean; sequenceOrder?: number | null; error?: string }>;
+  launchBattlefield: () => Promise<{ success: boolean; error?: string }>;
+  battlefieldDropOut: (teamCode?: FranchiseCode) => Promise<{ success: boolean; error?: string }>;
+  battlefieldBid: (teamCode: FranchiseCode, incrementLakhs?: number) => Promise<{ success: boolean; error?: string }>;
+  closeBattlefield: () => Promise<{ success: boolean; error?: string }>;
+  resetBid: () => Promise<{ success: boolean; error?: string }>;
   claimRole: (
     role: 'AUCTIONEER' | 'SPECTATOR' | 'TEAM_MEMBER',
     franchiseCode?: FranchiseCode | null
@@ -251,6 +258,8 @@ export const useAuctionStore = create<AuctionStoreState>((set, get) => {
     roomCode: null,
     room: null,
     isConnected: false,
+    hasHydratedRoom: false,
+    hasJoinedSocket: false,
     connectionError: null,
 
     messages: [],
@@ -335,7 +344,57 @@ export const useAuctionStore = create<AuctionStoreState>((set, get) => {
     initSocket: (targetRoomCode: string) => {
       const socket = getSocket();
       const code = targetRoomCode.toUpperCase();
-      set({ roomCode: code });
+      const prevCode = get().roomCode;
+      const storedSession = getStoredUser();
+      const resolvedUserId = get().userId || storedSession.userId;
+      const resolvedUserName = get().userName || storedSession.userName;
+
+      set({
+        roomCode: code,
+        userId: resolvedUserId,
+        userName: resolvedUserName,
+        ...(prevCode !== code ? { hasHydratedRoom: false, hasJoinedSocket: false } : {}),
+      });
+
+      const applyAuthoritativeRoom = (updatedRoom: AuctionRoomState) => {
+        const currentUserId = get().userId || getStoredUser().userId;
+        const myUser = updatedRoom.users?.[currentUserId];
+        // Strict reactive derivation from live roomState.auctioneerId
+        const isAuctioneer = !!currentUserId && updatedRoom.auctioneerId === currentUserId;
+        const isHost = updatedRoom.hostId === currentUserId || !!myUser?.isHost;
+
+        let derivedRole: UserRole = get().role;
+        if (isAuctioneer) {
+          derivedRole = 'AUCTIONEER';
+        } else if (myUser) {
+          derivedRole =
+            myUser.role === 'AUCTIONEER'
+              ? myUser.franchiseCode
+                ? 'TEAM_MEMBER'
+                : 'SPECTATOR'
+              : myUser.role;
+        }
+
+        const derivedFranchise = myUser ? (myUser.franchiseCode ?? null) : get().franchiseCode;
+        const isMyHandRaised = myUser
+          ? !!myUser.handRaised ||
+            (!!derivedFranchise &&
+              (updatedRoom.handRaiseQueue?.some((q) => q.teamCode === derivedFranchise) ||
+                updatedRoom.battlefield?.contenders?.some((c) => c.teamCode === derivedFranchise)))
+          : false;
+
+        syncConductedSessionsLocalStorage(updatedRoom);
+
+        set({
+          room: updatedRoom,
+          hasHydratedRoom: true,
+          role: derivedRole,
+          franchiseCode: derivedFranchise,
+          teamRole: myUser ? myUser.teamRole : get().teamRole,
+          isHost: !!isHost,
+          isHandRaised: !!isMyHandRaised,
+        });
+      };
 
       // Clean up previous listeners to prevent duplicates
       socket.off('connect');
@@ -353,6 +412,8 @@ export const useAuctionStore = create<AuctionStoreState>((set, get) => {
       socket.off('auction:unsold');
       socket.off('teams:updated');
       socket.off('auction:ended');
+      socket.off('auctioneer:transferred');
+      socket.off('battlefield:updated');
       socket.off('room:participant_camera');
       socket.off('user:hand_raised');
       socket.off('user:removed');
@@ -408,21 +469,24 @@ export const useAuctionStore = create<AuctionStoreState>((set, get) => {
       });
 
       const performJoin = () => {
+        const stored = getStoredUser();
         let { userId, userName } = get();
-        if (!userId) {
-          const stored = getStoredUser();
+        if (!userId && stored.userId) {
           userId = stored.userId;
-          userName = userName || stored.userName;
-          set({ userId, userName });
+          set({ userId });
+        }
+        if (!userName && stored.userName) {
+          userName = stored.userName;
+          set({ userName });
         }
         if (code) {
-          // Unconditional socket channel subscription for real-time updates
           socket.emit('room:subscribe', { roomCode: code, userId });
 
-          const stored = getStoredUser();
           const storedPin =
             typeof window !== 'undefined'
-              ? sessionStorage.getItem(`ipl_team_pin_${code}`) || undefined
+              ? sessionStorage.getItem(`ipl_team_pin_${code}`) ||
+                localStorage.getItem(`ipl_team_pin_${code}`) ||
+                undefined
               : undefined;
           get().joinRoom(code, userName || stored.userName || 'Spectator', stored.userEmail, storedPin);
         }
@@ -450,41 +514,72 @@ export const useAuctionStore = create<AuctionStoreState>((set, get) => {
 
       // Synchronize full room state
       socket.on('state:sync', (updatedRoom: AuctionRoomState) => {
-        const currentUserId = get().userId;
-        const myUser = updatedRoom.users[currentUserId];
-        const isAuctioneer = updatedRoom.auctioneerId === currentUserId || (myUser && myUser.role === 'AUCTIONEER');
-        const isHost = updatedRoom.hostId === currentUserId || (myUser && myUser.isHost);
-
-        syncConductedSessionsLocalStorage(updatedRoom);
-
-        set({
-          room: updatedRoom,
-          role: isAuctioneer ? 'AUCTIONEER' : myUser ? myUser.role : get().role,
-          franchiseCode: myUser ? (myUser.franchiseCode ?? null) : get().franchiseCode,
-          teamRole: myUser ? myUser.teamRole : get().teamRole,
-          isHost: !!isHost,
-          isHandRaised: myUser ? !!myUser.handRaised : false,
-        });
+        applyAuthoritativeRoom(updatedRoom);
       });
 
       // Authoritative real-time lobby and participant sync without manual page refresh
       socket.on('lobby:state_updated', (data: { room?: AuctionRoomState; user?: RoomUser }) => {
         if (data?.room) {
-          const currentUserId = get().userId;
-          const myUser = data.room.users[currentUserId];
-          const isAuctioneer = data.room.auctioneerId === currentUserId || (myUser && myUser.role === 'AUCTIONEER');
-          const isHost = data.room.hostId === currentUserId || (myUser && myUser.isHost);
+          applyAuthoritativeRoom(data.room);
+        }
+      });
 
-          syncConductedSessionsLocalStorage(data.room);
+      // Immediate reaction on Auctioneer Gavel Transfer
+      socket.on(
+        'auctioneer:transferred',
+        (data: { previousAuctioneerId: string; newAuctioneerId: string; newAuctioneerName: string }) => {
+          set((state) => {
+            if (!state.room) return {};
+            const myId = state.userId;
+            const prevUser = state.room.users[data.previousAuctioneerId];
+            const nextUser = state.room.users[data.newAuctioneerId];
+            const updatedUsers = { ...state.room.users };
+            if (prevUser) {
+              updatedUsers[data.previousAuctioneerId] = {
+                ...prevUser,
+                role: prevUser.franchiseCode ? 'TEAM_MEMBER' : 'SPECTATOR',
+              };
+            }
+            if (nextUser) {
+              updatedUsers[data.newAuctioneerId] = {
+                ...nextUser,
+                role: 'AUCTIONEER',
+                handRaised: false,
+                handRaiseOrder: null,
+              };
+            }
 
-          set({
-            room: data.room,
-            role: isAuctioneer ? 'AUCTIONEER' : myUser ? myUser.role : get().role,
-            franchiseCode: myUser ? (myUser.franchiseCode ?? null) : get().franchiseCode,
-            teamRole: myUser ? myUser.teamRole : get().teamRole,
-            isHost: !!isHost,
+            const amINew = myId === data.newAuctioneerId;
+            const amIPrev = myId === data.previousAuctioneerId;
+            const myUpdated = updatedUsers[myId];
+
+            return {
+              room: {
+                ...state.room,
+                auctioneerId: data.newAuctioneerId,
+                users: updatedUsers,
+              },
+              ...(amINew
+                ? { role: 'AUCTIONEER' as const, isHandRaised: false }
+                : amIPrev && myUpdated
+                ? { role: myUpdated.role }
+                : {}),
+            };
           });
         }
+      );
+
+      // Immediate battlefield patch
+      socket.on('battlefield:updated', (battlefield: AuctionRoomState['battlefield']) => {
+        set((state) => {
+          if (!state.room) return {};
+          return {
+            room: {
+              ...state.room,
+              battlefield,
+            },
+          };
+        });
       });
 
       socket.on('room:participants_updated', (data: { users?: Record<string, RoomUser>; room?: AuctionRoomState }) => {
@@ -705,28 +800,19 @@ export const useAuctionStore = create<AuctionStoreState>((set, get) => {
         });
       });
 
-      // 3. Proactive HTTP pre-hydration for instant UI load
-      if (!get().room) {
-        fetch(`/api/room/${code}`)
-          .then((res) => (res.ok ? res.json() : null))
-          .then((data) => {
-            if (data?.room) {
-              const currentUserId = get().userId;
-              const myUser = data.room.users?.[currentUserId];
-              const isAuctioneer = data.room.auctioneerId === currentUserId || (myUser && myUser.role === 'AUCTIONEER');
-              const isHost = data.room.hostId === currentUserId || (myUser && myUser.isHost);
-              syncConductedSessionsLocalStorage(data.room);
-              set({
-                room: data.room,
-                role: isAuctioneer ? 'AUCTIONEER' : myUser ? myUser.role : get().role,
-                franchiseCode: myUser ? (myUser.franchiseCode ?? null) : get().franchiseCode,
-                teamRole: myUser ? myUser.teamRole : get().teamRole,
-                isHost: !!isHost,
-              });
-            }
-          })
-          .catch(() => {});
-      }
+      // 3. Proactive HTTP authoritative hydration on every mount/refresh (always no-store)
+      fetch(`/api/room/${code}`, { cache: 'no-store' })
+        .then((res) => (res.ok ? res.json() : null))
+        .then((data) => {
+          if (data?.room) {
+            applyAuthoritativeRoom(data.room);
+          } else {
+            set({ hasHydratedRoom: true });
+          }
+        })
+        .catch(() => {
+          set({ hasHydratedRoom: true });
+        });
 
       // Chat Messages
       socket.on('chat:message', (msg: ChatMessage) => {
@@ -750,13 +836,7 @@ export const useAuctionStore = create<AuctionStoreState>((set, get) => {
         });
       });
 
-      if (socket.connected) {
-        set({ isConnected: true });
-        const { userId, userName } = get();
-        if (userId && userName && code) {
-          get().joinRoom(code, userName);
-        }
-      } else {
+      if (!socket.connected) {
         socket.connect();
       }
     },
@@ -797,6 +877,9 @@ export const useAuctionStore = create<AuctionStoreState>((set, get) => {
 
       if (teamAccessCode && typeof window !== 'undefined') {
         sessionStorage.setItem(`ipl_team_pin_${roomCode.toUpperCase()}`, teamAccessCode);
+        try {
+          localStorage.setItem(`ipl_team_pin_${roomCode.toUpperCase()}`, teamAccessCode);
+        } catch {}
       }
 
       return new Promise((resolve) => {
@@ -805,11 +888,21 @@ export const useAuctionStore = create<AuctionStoreState>((set, get) => {
           { roomCode, userId, userName, userEmail: email, teamAccessCode },
           (res: { success: boolean; room?: AuctionRoomState; user?: RoomUser; error?: string }) => {
             if (res.success && res.room && res.user) {
+              const isAuctioneer = res.room.auctioneerId === res.user.id;
+              const normalizedRole: UserRole = isAuctioneer
+                ? 'AUCTIONEER'
+                : res.user.role === 'AUCTIONEER'
+                ? res.user.franchiseCode
+                  ? 'TEAM_MEMBER'
+                  : 'SPECTATOR'
+                : res.user.role;
               set({
                 room: res.room,
                 roomCode: res.room.roomCode,
+                hasHydratedRoom: true,
+                hasJoinedSocket: true,
                 userName: res.user.name,
-                role: res.user.role,
+                role: normalizedRole,
                 franchiseCode: res.user.franchiseCode ?? null,
                 teamRole: res.user.teamRole,
                 isHost: !!res.user.isHost,
@@ -817,6 +910,7 @@ export const useAuctionStore = create<AuctionStoreState>((set, get) => {
               });
               resolve({ success: true });
             } else {
+              set({ hasJoinedSocket: true });
               resolve({ success: false, error: res.error || 'Failed to join room' });
             }
           }
@@ -849,12 +943,82 @@ export const useAuctionStore = create<AuctionStoreState>((set, get) => {
         socket.emit(
           'room:toggleHandRaise',
           { roomCode, userId },
-          (res: { success: boolean; handRaised?: boolean; error?: string }) => {
+          (res: { success: boolean; handRaised?: boolean; sequenceOrder?: number | null; error?: string }) => {
             if (res.success && typeof res.handRaised === 'boolean') {
               set({ isHandRaised: res.handRaised });
             }
             resolve(res);
           }
+        );
+      });
+    },
+
+    launchBattlefield: async () => {
+      const socket = getSocket();
+      const { roomCode, userId } = get();
+      if (!roomCode || !userId) return { success: false, error: 'No active room' };
+
+      return new Promise((resolve) => {
+        socket.emit(
+          'auction:launchBattlefield',
+          { roomCode, requesterId: userId },
+          (res: { success: boolean; error?: string }) => resolve(res)
+        );
+      });
+    },
+
+    battlefieldDropOut: async (teamCode?: FranchiseCode) => {
+      const socket = getSocket();
+      const { roomCode, userId } = get();
+      if (!roomCode || !userId) return { success: false, error: 'No active room' };
+
+      return new Promise((resolve) => {
+        socket.emit(
+          'auction:battlefieldDropOut',
+          { roomCode, requesterId: userId, teamCode },
+          (res: { success: boolean; error?: string }) => resolve(res)
+        );
+      });
+    },
+
+    battlefieldBid: async (teamCode: FranchiseCode, incrementLakhs?: number) => {
+      const socket = getSocket();
+      const { roomCode, userId } = get();
+      if (!roomCode || !userId) return { success: false, error: 'No active room' };
+
+      return new Promise((resolve) => {
+        socket.emit(
+          'auction:battlefieldBid',
+          { roomCode, auctioneerId: userId, teamCode, incrementLakhs },
+          (res: { success: boolean; error?: string }) => resolve(res)
+        );
+      });
+    },
+
+    closeBattlefield: async () => {
+      const socket = getSocket();
+      const { roomCode, userId } = get();
+      if (!roomCode || !userId) return { success: false, error: 'No active room' };
+
+      return new Promise((resolve) => {
+        socket.emit(
+          'auction:closeBattlefield',
+          { roomCode, auctioneerId: userId },
+          (res: { success: boolean; error?: string }) => resolve(res)
+        );
+      });
+    },
+
+    resetBid: async () => {
+      const socket = getSocket();
+      const { roomCode, userId } = get();
+      if (!roomCode || !userId) return { success: false, error: 'No active room' };
+
+      return new Promise((resolve) => {
+        socket.emit(
+          'auction:resetBid',
+          { roomCode, auctioneerId: userId },
+          (res: { success: boolean; error?: string }) => resolve(res)
         );
       });
     },

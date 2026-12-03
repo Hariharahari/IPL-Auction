@@ -151,14 +151,67 @@ export function setupSocketHandler(io: SocketIOServer) {
       }
     );
 
-    // 2c. Toggle Hand Raise (For manual voice bidding)
+    // 2c. Toggle Hand Raise (Atomic incremental counter queue for manual voice bidding)
     socket.on(
       'room:toggleHandRaise',
-      (
+      async (
         data: { roomCode: string; userId: string },
-        callback?: (res: { success: boolean; handRaised?: boolean; error?: string }) => void
+        callback?: (res: { success: boolean; handRaised?: boolean; sequenceOrder?: number | null; error?: string }) => void
       ) => {
-        const res = engine.toggleHandRaise(data.roomCode, data.userId);
+        const res = await engine.toggleHandRaise(data.roomCode, data.userId);
+        if (callback) callback(res);
+      }
+    );
+
+    // 2d. Battlefield Feature: Bring Top 2 Hand-Raised Teams into 1v1 Voice Battle
+    socket.on(
+      'auction:launchBattlefield',
+      async (
+        data: { roomCode: string; requesterId: string },
+        callback?: (res: { success: boolean; error?: string }) => void
+      ) => {
+        const res = await engine.launchBattlefield(data.roomCode, data.requesterId);
+        if (callback) callback(res);
+      }
+    );
+
+    // 2e. Battlefield Drop Out: Team bows out -> auto-promotes #next from waiting queue
+    socket.on(
+      'auction:battlefieldDropOut',
+      async (
+        data: { roomCode: string; requesterId: string; teamCode?: FranchiseCode },
+        callback?: (res: { success: boolean; error?: string }) => void
+      ) => {
+        const res = await engine.battlefieldDropOut(data.roomCode, data.requesterId, data.teamCode);
+        if (callback) callback(res);
+      }
+    );
+
+    // 2f. Battlefield Bid: Auctioneer logs verbal/voice bid for one of the 2 active contenders
+    socket.on(
+      'auction:battlefieldBid',
+      async (
+        data: { roomCode: string; auctioneerId: string; teamCode: FranchiseCode; incrementLakhs?: number },
+        callback?: (res: { success: boolean; error?: string }) => void
+      ) => {
+        const res = await engine.battlefieldBid(
+          data.roomCode,
+          data.auctioneerId,
+          data.teamCode,
+          data.incrementLakhs
+        );
+        if (callback) callback(res);
+      }
+    );
+
+    // 2g. Battlefield Close: Return contenders cleanly back to waiting queue
+    socket.on(
+      'auction:closeBattlefield',
+      async (
+        data: { roomCode: string; auctioneerId: string },
+        callback?: (res: { success: boolean; error?: string }) => void
+      ) => {
+        const res = await engine.closeBattlefield(data.roomCode, data.auctioneerId);
         if (callback) callback(res);
       }
     );
@@ -219,14 +272,26 @@ export function setupSocketHandler(io: SocketIOServer) {
       }
     );
 
-    // 4c. Transfer Auctioneer Gavel
+    // 4c. Transfer Auctioneer Gavel (Immediate DB persistence + strict role revocation)
     socket.on(
       'auction:transferGavel',
-      (
+      async (
         data: { roomCode: string; requesterId: string; targetUserId: string },
         callback?: (res: { success: boolean; error?: string }) => void
       ) => {
-        const res = engine.transferAuctioneerGavel(data.roomCode, data.requesterId, data.targetUserId);
+        const res = await engine.transferAuctioneerGavel(data.roomCode, data.requesterId, data.targetUserId);
+        if (callback) callback(res);
+      }
+    );
+
+    // 4e. Auctioneer Reset Bid (Resets current player bid back to opening base price)
+    socket.on(
+      'auction:resetBid',
+      async (
+        data: { roomCode: string; auctioneerId: string },
+        callback?: (res: { success: boolean; error?: string }) => void
+      ) => {
+        const res = await engine.resetBid(data.roomCode, data.auctioneerId);
         if (callback) callback(res);
       }
     );

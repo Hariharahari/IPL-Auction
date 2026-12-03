@@ -32,13 +32,10 @@ export const HeroPlayerStage: React.FC<HeroPlayerStageProps> = ({
   onOpenCatalog,
   onOpenCustomPlayer,
 }) => {
-  const { room, userId, role, isHost, nominateNext } = useAuctionStore();
+  const { room, userId, nominateNext } = useAuctionStore();
 
-  const isAuctioneerOrHost =
-    role === 'AUCTIONEER' ||
-    isHost ||
-    room?.auctioneerId === userId ||
-    room?.hostId === userId;
+  // Strict single-authoritative reactive role check
+  const isAuctioneer = !!userId && room?.auctioneerId === userId;
 
   const [selectedSet, setSelectedSet] = useState<string>('ALL');
   const [isDrawing, setIsDrawing] = useState(false);
@@ -122,10 +119,10 @@ export const HeroPlayerStage: React.FC<HeroPlayerStageProps> = ({
   };
 
   return (
-    <div className="flex-1 min-h-0 w-full relative flex items-center justify-center p-2">
+    <div className="h-full w-full relative flex items-center justify-center">
       {activePlayer ? (
-        /* HERO ACTIVE PLAYER TV LOWER-THIRD CARD */
-        <div className="relative w-full max-w-5xl bg-[#0A1138]/90 border border-amber-500/30 rounded-3xl p-4 sm:p-5 md:p-6 shadow-2xl flex flex-col justify-between overflow-hidden backdrop-blur-xl gap-2">
+        /* HERO ACTIVE PLAYER TV LOWER-THIRD CARD (LEFT COLUMN) */
+        <div className="relative w-full h-full bg-[#0A1138]/90 border border-amber-500/30 rounded-2xl p-4 sm:p-5 shadow-2xl flex flex-col justify-between overflow-hidden backdrop-blur-xl gap-2">
           {/* Dynamic Radial Ambient Spotlight */}
           <div
             className="absolute -top-32 left-1/2 -translate-x-1/2 w-[600px] h-72 rounded-full blur-3xl pointer-events-none opacity-30 transition-all duration-700"
@@ -163,11 +160,11 @@ export const HeroPlayerStage: React.FC<HeroPlayerStageProps> = ({
             </div>
           )}
 
-          {/* Split Stage: Left Portrait Stage + Right Broadcast Stack */}
-          <div className="flex flex-col md:flex-row items-center gap-6 relative z-10 my-auto">
+          {/* Split Stage: Top Portrait + Broadcast Stack */}
+          <div className="flex flex-col sm:flex-row xl:flex-row items-center gap-4 relative z-10 my-auto">
             {/* Left Framed Portrait / Silhouette Stage */}
             <div className="relative shrink-0 flex items-center justify-center">
-              <div className="relative w-36 h-44 sm:w-44 sm:h-52 rounded-2xl bg-gradient-to-b from-[#121E5C] via-[#091136] to-[#04081E] border-2 border-amber-500/40 p-2 shadow-2xl flex flex-col items-center justify-center overflow-hidden group">
+              <div className="relative w-32 h-40 sm:w-36 sm:h-44 rounded-2xl bg-gradient-to-b from-[#121E5C] via-[#091136] to-[#04081E] border-2 border-amber-500/40 p-2 shadow-2xl flex flex-col items-center justify-center overflow-hidden group">
                 {/* Glowing radial spotlight behind player */}
                 <div
                   className="absolute inset-0 rounded-full blur-xl opacity-40 transition-colors duration-500"
@@ -243,7 +240,7 @@ export const HeroPlayerStage: React.FC<HeroPlayerStageProps> = ({
 
               {/* Row 2: Huge Barlow Condensed Player Name */}
               <div>
-                <h1 className="font-display font-extrabold text-4xl sm:text-5xl md:text-6xl text-white tracking-tight uppercase leading-none drop-shadow-md">
+                <h1 className="font-display font-extrabold text-3xl sm:text-4xl xl:text-5xl text-white tracking-tight uppercase leading-none drop-shadow-md truncate">
                   {activePlayer.name}
                 </h1>
                 {activePlayer.statsSummary && (
@@ -288,7 +285,7 @@ export const HeroPlayerStage: React.FC<HeroPlayerStageProps> = ({
 
                   {/* Right: Big Price Figure */}
                   <div className="text-right shrink-0">
-                    <span className="font-display font-black text-3xl sm:text-4xl md:text-5xl tracking-tight tabular-nums block leading-none drop-shadow-md">
+                    <span className="font-display font-black text-2xl sm:text-3xl xl:text-4xl tracking-tight tabular-nums block leading-none drop-shadow-md">
                       {room?.currentBid && room.currentBid > 0
                         ? formatIndianCurrency(room.currentBid)
                         : formatIndianCurrency(activePlayer.basePrice)}
@@ -366,7 +363,7 @@ export const HeroPlayerStage: React.FC<HeroPlayerStageProps> = ({
         </div>
       ) : (
         /* IDLE STAGE: TATA IPL 2027 AUCTION CENTERPIECE */
-        <div className="w-full max-w-2xl bg-gradient-to-b from-[#101A4F]/95 via-[#0A1138]/95 to-[#060A22]/95 border-2 border-amber-500/40 rounded-3xl p-8 shadow-2xl flex flex-col items-center text-center relative overflow-hidden backdrop-blur-xl">
+        <div className="w-full h-full bg-gradient-to-b from-[#101A4F]/95 via-[#0A1138]/95 to-[#060A22]/95 border-2 border-amber-500/40 rounded-2xl p-6 shadow-2xl flex flex-col items-center justify-center text-center relative overflow-hidden backdrop-blur-xl">
           {/* Ambient Floodlight Beams */}
           <div className="absolute -top-32 left-1/2 -translate-x-1/2 w-96 h-56 rounded-full bg-amber-400/15 blur-3xl pointer-events-none" />
 
@@ -421,7 +418,7 @@ export const HeroPlayerStage: React.FC<HeroPlayerStageProps> = ({
 
           {/* Auctioneer Controls / Waiting State */}
           <div className="w-full mt-6" suppressHydrationWarning>
-            {isMounted && isAuctioneerOrHost ? (
+            {isMounted && isAuctioneer ? (
               <div className="flex flex-col gap-3">
                 {/* Pool Filter Dropdown + CTA Button */}
                 <div className="flex flex-col sm:flex-row items-center gap-2.5 w-full">

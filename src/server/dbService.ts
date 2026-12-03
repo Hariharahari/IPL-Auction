@@ -133,6 +133,16 @@ export async function persistRoomState(room: AuctionRoomState): Promise<void> {
       bidHistory: room.bidHistory || existingLiveState.bidHistory || [],
       isAuctionPaused: isCompletedDb ? false : room.isAuctionPaused || false,
       tempAuctioneerId: room.tempAuctioneerId || null,
+      handRaiseCounter: isCompletedDb ? 0 : room.handRaiseCounter || 0,
+      handRaiseQueue: isCompletedDb ? [] : room.handRaiseQueue || [],
+      battlefield: isCompletedDb
+        ? { isActive: false, contenders: [], eliminatedTeams: [] }
+        : room.battlefield || { isActive: false, contenders: [], eliminatedTeams: [] },
+      handRaisedUserIds: isCompletedDb
+        ? []
+        : Object.values(room.users || {})
+            .filter((u) => u.handRaised)
+            .map((u) => u.id),
       soldCount: dbSoldCount,
       unsoldCount: dbUnoldCount,
       totalSpentLakhs: dbTotalSpentLakhs,
@@ -577,23 +587,45 @@ export async function rehydrateRoomFromDb(roomCode: string): Promise<AuctionRoom
       };
     });
 
+    const restoredQueue = Array.isArray(liveState.handRaiseQueue)
+      ? [...liveState.handRaiseQueue].sort((a: any, b: any) => (a.sequenceOrder || 0) - (b.sequenceOrder || 0))
+      : [];
+    const restoredBattlefield = liveState.battlefield && typeof liveState.battlefield === 'object'
+      ? {
+          isActive: !!liveState.battlefield.isActive,
+          contenders: Array.isArray(liveState.battlefield.contenders) ? liveState.battlefield.contenders : [],
+          eliminatedTeams: Array.isArray(liveState.battlefield.eliminatedTeams) ? liveState.battlefield.eliminatedTeams : [],
+        }
+      : { isActive: false, contenders: [], eliminatedTeams: [] };
+    const handRaisedSet = new Set<string>(
+      Array.isArray(liveState.handRaisedUserIds) ? liveState.handRaisedUserIds : []
+    );
+
     // Reconstruct users
     const users: Record<string, RoomUser> = {};
     dbRoom.members.forEach((m) => {
+      const fCode = (m.franchiseCode as FranchiseCode) || null;
+      const queueEntry = restoredQueue.find(
+        (q: any) => q.userId === m.userId || (fCode && q.teamCode === fCode)
+      );
+      const isHandRaised = handRaisedSet.has(m.userId) || !!queueEntry;
       users[m.userId] = {
         id: m.userId,
         name: m.name,
-        role: m.role as any,
-        franchiseCode: (m.franchiseCode as FranchiseCode) || null,
-        teamRole: m.isCaptain ? 'CAPTAIN' : undefined,
+        role: (dbRoom.auctioneerId === m.userId ? 'AUCTIONEER' : m.role) as any,
+        franchiseCode: fCode,
+        teamRole: m.isCaptain ? 'CAPTAIN' : fCode ? 'MEMBER' : undefined,
         isOnline: m.isOnline,
         joinedAt: m.createdAt.getTime(),
         isHost: m.userId === dbRoom.hostId,
+        handRaised: isHandRaised,
+        handRaiseOrder: queueEntry ? queueEntry.sequenceOrder : null,
         socketId: '',
       };
     });
 
     // Reconstruct catalog of all players
+    const activePlayerNameLower = liveState.activePlayer?.name?.trim()?.toLowerCase();
     const allPlayers: Player[] = dbRoom.poolPlayers.map((pp) => ({
       id: pp.id,
       name: pp.name,
@@ -604,7 +636,14 @@ export async function rehydrateRoomFromDb(roomCode: string): Promise<AuctionRoom
       previousTeam: (pp.previousTeam as FranchiseCode) || null,
       statsSummary: `Base Price ₹${(pp.basePrice / 100).toFixed(2)} Cr`,
       set: pp.set as any,
-      status: pp.status === 'SOLD' ? 'SOLD' : pp.status === 'UNSOLD' ? 'UNSOLD' : 'UPCOMING',
+      status:
+        pp.status === 'SOLD'
+          ? 'SOLD'
+          : pp.status === 'UNSOLD'
+          ? 'UNSOLD'
+          : pp.status === 'ON_BLOCK' || (activePlayerNameLower && pp.name.trim().toLowerCase() === activePlayerNameLower)
+          ? 'NOMINATED'
+          : 'UPCOMING',
       soldTo: (pp.soldToTeam as FranchiseCode) || null,
       soldAmount: pp.soldPrice || null,
       imageUrl: pp.imageUrl || undefined,
@@ -686,6 +725,11 @@ export async function rehydrateRoomFromDb(roomCode: string): Promise<AuctionRoom
               imageUrl: pp.imageUrl || undefined,
             })),
       allPlayers,
+      handRaiseCounter: isCompleted ? 0 : liveState.handRaiseCounter || 0,
+      handRaiseQueue: isCompleted ? [] : restoredQueue,
+      battlefield: isCompleted
+        ? { isActive: false, contenders: [], eliminatedTeams: [] }
+        : restoredBattlefield,
       lastActionMessage: liveState.lastActionMessage || 'Room loaded from PostgreSQL database.',
     };
 
@@ -741,6 +785,9 @@ export async function rehydrateRoomFromDb(roomCode: string): Promise<AuctionRoom
     soldHistory: session.soldPlayers || [],
     unsoldHistory: session.unsoldPlayers || [],
     allPlayers: [...(session.soldPlayers || []), ...(session.unsoldPlayers || [])],
+    handRaiseCounter: 0,
+    handRaiseQueue: [],
+    battlefield: { isActive: false, contenders: [], eliminatedTeams: [] },
     lastActionMessage: session.lastActionMessage || 'Concluded session restored from archive',
   };
 }

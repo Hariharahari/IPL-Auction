@@ -16,7 +16,7 @@ export const TempAuctioneerModal: React.FC<TempAuctioneerModalProps> = ({ isOpen
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
-  if (!isOpen || !room) return null;
+  if (!isOpen || !room || room.auctioneerId !== userId) return null;
 
   const onlineMembers = Object.values(room.users).filter(
     (u) => u.id !== userId && u.isOnline

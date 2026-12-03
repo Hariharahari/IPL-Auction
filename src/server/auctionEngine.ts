@@ -1,9 +1,11 @@
 import {
   AuctionPhase,
   AuctionRoomState,
+  BattlefieldState,
   BidRecord,
   BoughtPlayer,
   FranchiseCode,
+  HandRaiseEntry,
   Player,
   PlayerRole,
   RoomSettings,
@@ -30,6 +32,7 @@ import { saveConductedSession } from './conductedStore';
 const g = globalThis as unknown as {
   __ipl_rooms?: Map<string, AuctionRoomState>;
   __ipl_roomLocks?: Map<string, Promise<void>>;
+  __ipl_disconnectTimers?: Map<string, NodeJS.Timeout>;
   __ipl_auction_engine?: AuctionEngine;
 };
 
@@ -39,9 +42,13 @@ if (!g.__ipl_rooms) {
 if (!g.__ipl_roomLocks) {
   g.__ipl_roomLocks = new Map<string, Promise<void>>();
 }
+if (!g.__ipl_disconnectTimers) {
+  g.__ipl_disconnectTimers = new Map<string, NodeJS.Timeout>();
+}
 
 const rooms = g.__ipl_rooms;
 const roomLocks = g.__ipl_roomLocks;
+const disconnectTimers = g.__ipl_disconnectTimers;
 
 export async function acquireRoomLock<T>(roomCode: string, task: () => Promise<T> | T): Promise<T> {
   const currentLock = roomLocks.get(roomCode) || Promise.resolve();
@@ -233,6 +240,13 @@ export class AuctionEngine {
       isTimerPaused: false,
       isAuctionPaused: false,
       rtmState: null,
+      handRaiseCounter: 0,
+      handRaiseQueue: [],
+      battlefield: {
+        isActive: false,
+        contenders: [],
+        eliminatedTeams: [],
+      },
       lastActionMessage: `Room ready: loaded ${globalData.retainedSquads.length} main squad stars and ${allPlayers.length} pool players from server.`,
     };
 
@@ -328,28 +342,43 @@ export class AuctionEngine {
       room.accessCodes = generateRoomAccessCodes();
     }
 
+    // Cancel any pending disconnect grace timer for this rejoining user
+    const timerKey = `${code}:${userId}`;
+    const existingTimer = disconnectTimers.get(timerKey);
+    if (existingTimer) {
+      clearTimeout(existingTimer);
+      disconnectTimers.delete(timerKey);
+    }
+
     const resolved = resolveUserRoleForRoom(userEmail, code);
     const isSuper = userEmail?.toLowerCase() === SUPER_ADMIN_EMAIL.toLowerCase();
 
-    // Check if user is Host/Auctioneer
+    // Check if room already has a real assigned Auctioneer (do NOT overwrite after gavel transfer!)
+    const hasActiveHumanAuctioneer =
+      !!room.auctioneerId && room.auctioneerId !== 'system_host' && room.auctioneerId !== 'auctioneer';
     const isHostUser = room.hostId === userId || room.hostId === 'system_host';
     const isExistingAuctioneer = room.auctioneerId === userId;
-    const isAuctioneer = isSuper || resolved.role === 'AUCTIONEER' || isHostUser || isExistingAuctioneer;
+    const isJoiningAsAuctioneer =
+      isExistingAuctioneer ||
+      (!hasActiveHumanAuctioneer && (isSuper || resolved.role === 'AUCTIONEER' || isHostUser));
+
+    const cleanIncomingName =
+      userName && userName.trim() && userName.trim() !== 'Spectator' ? userName.trim() : '';
 
     let user = room.users[userId];
     if (user) {
-      user.name = userName || user.name;
+      user.name = cleanIncomingName || user.name || 'Participant';
       if (userEmail) user.email = userEmail;
       user.socketId = socketId;
       user.isOnline = true;
 
-      if (isAuctioneer) {
+      if (isJoiningAsAuctioneer) {
         user.role = 'AUCTIONEER';
-        user.isHost = true;
-        room.auctioneerId = userId;
-        if (room.hostId === 'system_host' || !room.hostId) {
+        if (!room.hostId || room.hostId === 'system_host') {
           room.hostId = userId;
+          user.isHost = true;
         }
+        room.auctioneerId = userId;
       } else if (user.franchiseCode) {
         // STRICT NO-SWITCHING LOCK:
         // User is permanently locked to this franchise for this room session
@@ -369,20 +398,22 @@ export class AuctionEngine {
           }
         }
         user.role = 'TEAM_MEMBER';
+      } else {
+        user.role = 'SPECTATOR';
       }
     } else {
       // New user joining the room
-      if (isAuctioneer) {
+      if (isJoiningAsAuctioneer) {
         user = {
           id: userId,
-          name: userName,
+          name: cleanIncomingName || userName || 'Auctioneer',
           email: userEmail,
           role: 'AUCTIONEER',
           franchiseCode: null,
           socketId,
           joinedAt: Date.now(),
           isOnline: true,
-          isHost: true,
+          isHost: !room.hostId || room.hostId === 'system_host' || room.hostId === userId,
         };
         room.auctioneerId = userId;
         if (room.hostId === 'system_host' || !room.hostId) {
@@ -406,17 +437,15 @@ export class AuctionEngine {
           }
 
           if (!matchedFranchise) {
-            // Check spectator PIN or fallback
             matchedRole = 'SPECTATOR';
           }
         } else {
-          // No access code provided: seamlessly admit as passive spectator viewer
           matchedRole = 'SPECTATOR';
         }
 
         user = {
           id: userId,
-          name: userName,
+          name: cleanIncomingName || userName || 'Participant',
           email: userEmail,
           role: matchedRole,
           franchiseCode: matchedFranchise,
@@ -450,7 +479,20 @@ export class AuctionEngine {
           user.isOnline = false;
           this.notify(roomCode, 'user:left', { userId: user.id, userName: user.name });
           if (user.id === room.auctioneerId) {
-            this.handleAuctioneerDeparture(room, user.id);
+            // Grace period (8s) so browser F5 refresh NEVER drops or steals the Auctioneer gavel
+            const timerKey = `${roomCode}:${user.id}`;
+            const existing = disconnectTimers.get(timerKey);
+            if (existing) clearTimeout(existing);
+            const t = setTimeout(() => {
+              disconnectTimers.delete(timerKey);
+              const latestRoom = rooms.get(roomCode);
+              const latestUser = latestRoom?.users[user.id];
+              if (latestRoom && latestUser && !latestUser.isOnline && latestRoom.auctioneerId === user.id) {
+                this.handleAuctioneerDeparture(latestRoom, user.id);
+                persistRoomState(latestRoom).catch(console.warn);
+              }
+            }, 8000);
+            disconnectTimers.set(timerKey, t);
           }
           persistRoomState(room).catch(console.warn);
         }
@@ -486,10 +528,11 @@ export class AuctionEngine {
     const room = rooms.get(code);
     if (!room) return { success: false, error: 'Room not found' };
 
-    const requester = room.users[requesterId];
-    if (!requester || (room.auctioneerId !== requesterId && room.hostId !== requesterId)) {
-      return { success: false, error: 'Only the active Auctioneer or Host can appoint a Temporary Auctioneer' };
+    if (!this.isAuctioneerAuthorized(room, requesterId)) {
+      return { success: false, error: 'Only the active Auctioneer can appoint a Temporary Auctioneer' };
     }
+    const requester = room.users[requesterId];
+    if (!requester) return { success: false, error: 'Requester not found in room' };
 
     const targetUser = room.users[targetUserId];
     if (!targetUser) return { success: false, error: 'Target user not found in this room' };
@@ -515,50 +558,72 @@ export class AuctionEngine {
     return { success: true };
   }
 
-  public transferAuctioneerGavel(
+  public async transferAuctioneerGavel(
     roomCode: string,
     requesterId: string,
     targetUserId: string
-  ): { success: boolean; error?: string } {
+  ): Promise<{ success: boolean; error?: string }> {
     const code = roomCode.toUpperCase();
-    const room = rooms.get(code);
-    if (!room) return { success: false, error: 'Room not found' };
+    return acquireRoomLock(code, async () => {
+      const room = rooms.get(code);
+      if (!room) return { success: false, error: 'Room not found' };
 
-    const requester = room.users[requesterId];
-    if (!requester || (room.auctioneerId !== requesterId && room.hostId !== requesterId)) {
-      return { success: false, error: 'Only the active Auctioneer or Host can transfer the gavel' };
-    }
+      if (!this.isAuctioneerAuthorized(room, requesterId)) {
+        return { success: false, error: 'Only the current Auctioneer can transfer the gavel' };
+      }
 
-    const targetUser = room.users[targetUserId];
-    if (!targetUser) return { success: false, error: 'Target user not found in this room' };
-    if (!targetUser.isOnline) return { success: false, error: 'Target user is currently offline' };
+      const requester = room.users[requesterId];
+      const targetUser = room.users[targetUserId];
+      if (!requester) return { success: false, error: 'Requester not found in room' };
+      if (!targetUser) return { success: false, error: 'Target user not found in this room' };
+      if (!targetUser.isOnline) return { success: false, error: 'Target user is currently offline' };
+      if (targetUser.id === requester.id) return { success: false, error: 'You are already the Auctioneer' };
 
-    if (requester.id === room.auctioneerId) {
+      // Strip Auctioneer role from previous auctioneer immediately
       requester.role = requester.franchiseCode ? 'TEAM_MEMBER' : 'SPECTATOR';
-    }
-    targetUser.role = 'AUCTIONEER';
-    targetUser.isTempAuctioneer = false;
-    room.auctioneerId = targetUser.id;
-    room.lastActionMessage = `Gavel handed over: ${targetUser.name} is now the active Auctioneer!`;
+      requester.isTempAuctioneer = false;
 
-    persistRoomState(room).catch(console.warn);
-    this.notify(code, 'state:sync', room);
-    this.notify(code, 'auctioneer:transferred', {
-      previousAuctioneerId: requesterId,
-      newAuctioneerId: targetUserId,
-      newAuctioneerName: targetUser.name,
-      isTemporary: false,
+      // Grant Auctioneer role exclusively to target user
+      targetUser.role = 'AUCTIONEER';
+      targetUser.isTempAuctioneer = false;
+      targetUser.handRaised = false;
+      targetUser.handRaiseOrder = null;
+
+      room.auctioneerId = targetUser.id;
+      if (room.tempAuctioneerId === targetUser.id) {
+        room.tempAuctioneerId = null;
+      }
+      room.lastActionMessage = `Gavel transferred: ${targetUser.name} is now the active Auctioneer!`;
+
+      // Await PostgreSQL persistence immediately so refreshes never revert auctioneerId
+      await persistRoomState(room).catch(console.warn);
+
+      this.notify(code, 'auctioneer:transferred', {
+        previousAuctioneerId: requesterId,
+        newAuctioneerId: targetUserId,
+        newAuctioneerName: targetUser.name,
+        isTemporary: false,
+      });
+      this.notify(code, 'state:sync', room);
+
+      return { success: true };
     });
-
-    return { success: true };
   }
 
   private handleAuctioneerDeparture(room: AuctionRoomState, departedUserId: string) {
     const code = room.roomCode || room.code || '';
+    const departedUser = room.users[departedUserId];
+    const demoteDeparted = () => {
+      if (departedUser) {
+        departedUser.role = departedUser.franchiseCode ? 'TEAM_MEMBER' : 'SPECTATOR';
+      }
+    };
+
     // 1. Check if designated temporary auctioneer is online
     if (room.tempAuctioneerId && room.tempAuctioneerId !== departedUserId) {
       const deputy = room.users[room.tempAuctioneerId];
       if (deputy && deputy.isOnline) {
+        demoteDeparted();
         deputy.role = 'AUCTIONEER';
         deputy.isTempAuctioneer = false;
         room.auctioneerId = deputy.id;
@@ -578,6 +643,7 @@ export class AuctionEngine {
     if (room.hostId && room.hostId !== departedUserId) {
       const hostUser = room.users[room.hostId];
       if (hostUser && hostUser.isOnline) {
+        demoteDeparted();
         hostUser.role = 'AUCTIONEER';
         room.auctioneerId = hostUser.id;
         room.lastActionMessage = `Auctioneer left. Room Host ${hostUser.name} has assumed the Auctioneer gavel!`;
@@ -595,6 +661,7 @@ export class AuctionEngine {
     // 3. Promote any other online user as fallback temporary auctioneer
     const nextCandidate = Object.values(room.users).find((u) => u.id !== departedUserId && u.isOnline);
     if (nextCandidate) {
+      demoteDeparted();
       nextCandidate.role = 'AUCTIONEER';
       room.auctioneerId = nextCandidate.id;
       room.lastActionMessage = `Auctioneer left. ${nextCandidate.name} has stepped in as Temporary Auctioneer!`;
@@ -675,9 +742,8 @@ export class AuctionEngine {
     const room = rooms.get(roomCode.toUpperCase());
     if (!room) return { success: false, error: 'Room not found' };
 
-    const requester = room.users[requesterId];
-    if (!requester || (!requester.isHost && requester.role !== 'AUCTIONEER')) {
-      return { success: false, error: 'Only the Host or Auctioneer can remove users' };
+    if (!this.isAuctioneerAuthorized(room, requesterId)) {
+      return { success: false, error: 'Only the active Auctioneer can remove users' };
     }
 
     if (targetUserId === room.hostId || targetUserId === requesterId) {
@@ -696,24 +762,438 @@ export class AuctionEngine {
     return { success: true };
   }
 
-  public toggleHandRaise(roomCode: string, userId: string): { success: boolean; handRaised?: boolean; error?: string } {
-    const room = rooms.get(roomCode.toUpperCase());
-    if (!room) return { success: false, error: 'Room not found' };
+  private ensureHandRaiseDefaults(room: AuctionRoomState) {
+    if (typeof room.handRaiseCounter !== 'number') {
+      room.handRaiseCounter = 0;
+    }
+    if (!Array.isArray(room.handRaiseQueue)) {
+      room.handRaiseQueue = [];
+    }
+    if (!room.battlefield) {
+      room.battlefield = {
+        isActive: false,
+        contenders: [],
+        eliminatedTeams: [],
+      };
+    }
+  }
 
-    const user = room.users[userId];
-    if (!user) return { success: false, error: 'User not found in room' };
-
-    user.handRaised = !user.handRaised;
-    persistRoomState(room).catch(console.warn);
-
-    this.notify(roomCode, 'user:hand_raised', {
-      userId,
-      userName: user.name,
-      franchiseCode: user.franchiseCode,
-      handRaised: user.handRaised,
+  private resetLotHandRaises(room: AuctionRoomState) {
+    room.handRaiseCounter = 0;
+    room.handRaiseQueue = [];
+    room.battlefield = {
+      isActive: false,
+      contenders: [],
+      eliminatedTeams: [],
+    };
+    Object.values(room.users).forEach((u) => {
+      u.handRaised = false;
+      u.handRaiseOrder = null;
     });
-    this.notify(roomCode, 'state:sync', room);
-    return { success: true, handRaised: user.handRaised };
+  }
+
+  public async toggleHandRaise(
+    roomCode: string,
+    userId: string
+  ): Promise<{ success: boolean; handRaised?: boolean; sequenceOrder?: number | null; error?: string }> {
+    const code = roomCode.toUpperCase();
+    return acquireRoomLock(code, async () => {
+      const room = rooms.get(code);
+      if (!room) return { success: false, error: 'Room not found' };
+
+      const user = room.users[userId];
+      if (!user) return { success: false, error: 'User not found in room' };
+
+      if (room.auctioneerId === userId) {
+        return { success: false, error: 'Auctioneer cannot raise hand to bid' };
+      }
+
+      if (!user.franchiseCode) {
+        return { success: false, error: 'Join a franchise team to raise your hand for voice bidding' };
+      }
+
+      if (!room.activePlayer || !['BIDDING_OPEN', 'GOING_ONCE', 'GOING_TWICE', 'PLAYER_NOMINATED'].includes(room.phase)) {
+        return { success: false, error: 'No active player on the block to bid on right now' };
+      }
+
+      if (room.isAuctionPaused) {
+        return { success: false, error: 'Auction is currently paused by the Auctioneer' };
+      }
+
+      this.ensureHandRaiseDefaults(room);
+      const teamCode = user.franchiseCode;
+
+      // If this team is already inside the active Battlefield, tell them to use Drop Out
+      if (room.battlefield.contenders.some((c) => c.teamCode === teamCode)) {
+        return { success: false, error: `${teamCode} is already in the active Battlefield! Click Drop Out to bow out.` };
+      }
+
+      const existingIdx = room.handRaiseQueue.findIndex((entry) => entry.teamCode === teamCode);
+
+      if (existingIdx !== -1) {
+        // LOWER HAND: remove from waiting queue (remaining entries auto re-index visually #1, #2...)
+        room.handRaiseQueue.splice(existingIdx, 1);
+        room.handRaiseQueue.sort((a, b) => a.sequenceOrder - b.sequenceOrder);
+
+        Object.values(room.users).forEach((u) => {
+          if (u.franchiseCode === teamCode) {
+            u.handRaised = false;
+            u.handRaiseOrder = null;
+          }
+        });
+
+        room.lastActionMessage = `${teamCode} lowered their hand and exited the voice queue.`;
+        await persistRoomState(room).catch(console.warn);
+
+        this.notify(code, 'user:hand_raised', {
+          userId,
+          userName: user.name,
+          franchiseCode: teamCode,
+          handRaised: false,
+          sequenceOrder: null,
+        });
+        this.notify(code, 'state:sync', room);
+        return { success: true, handRaised: false, sequenceOrder: null };
+      }
+
+      // RAISE HAND: atomic monotonic integer counter (never timestamps!)
+      room.handRaiseCounter += 1;
+      const seq = room.handRaiseCounter;
+
+      const entry: HandRaiseEntry = {
+        teamCode,
+        userId: user.id,
+        userName: user.name,
+        sequenceOrder: seq,
+      };
+
+      // Update franchise members' hand-raised flags
+      Object.values(room.users).forEach((u) => {
+        if (u.franchiseCode === teamCode) {
+          u.handRaised = true;
+          u.handRaiseOrder = seq;
+        }
+      });
+
+      // If Battlefield is already active and currently has an open slot (< 2 contenders), auto-fill cleanly
+      if (room.battlefield.isActive && room.battlefield.contenders.length < 2) {
+        room.battlefield.contenders.push(entry);
+        room.battlefield.eliminatedTeams = room.battlefield.eliminatedTeams.filter((t) => t !== teamCode);
+        room.lastActionMessage = `⚔️ ${teamCode} (#${seq}) joined the open Battlefield slot!`;
+      } else {
+        room.handRaiseQueue.push(entry);
+        room.handRaiseQueue.sort((a, b) => a.sequenceOrder - b.sequenceOrder);
+        room.lastActionMessage = `✋ ${teamCode} raised hand (Order #${seq})!`;
+      }
+
+      await persistRoomState(room).catch(console.warn);
+
+      this.notify(code, 'user:hand_raised', {
+        userId,
+        userName: user.name,
+        franchiseCode: teamCode,
+        handRaised: true,
+        sequenceOrder: seq,
+      });
+      this.notify(code, 'state:sync', room);
+      return { success: true, handRaised: true, sequenceOrder: seq };
+    });
+  }
+
+  /**
+   * Battlefield: Auctioneer brings top 2 hand-raised teams into 1v1 voice battle
+   */
+  public async launchBattlefield(
+    roomCode: string,
+    requesterId: string
+  ): Promise<{ success: boolean; error?: string }> {
+    const code = roomCode.toUpperCase();
+    return acquireRoomLock(code, async () => {
+      const room = rooms.get(code);
+      if (!room) return { success: false, error: 'Room not found' };
+
+      if (!this.isAuctioneerAuthorized(room, requesterId)) {
+        return { success: false, error: 'Only the active Auctioneer can launch the Battlefield' };
+      }
+
+      if (!room.activePlayer) {
+        return { success: false, error: 'Nominate a player before launching the Battlefield' };
+      }
+
+      this.ensureHandRaiseDefaults(room);
+      room.handRaiseQueue.sort((a, b) => a.sequenceOrder - b.sequenceOrder);
+
+      while (room.battlefield.contenders.length < 2 && room.handRaiseQueue.length > 0) {
+        const nextEntry = room.handRaiseQueue.shift()!;
+        if (!room.battlefield.contenders.some((c) => c.teamCode === nextEntry.teamCode)) {
+          room.battlefield.contenders.push(nextEntry);
+          room.battlefield.eliminatedTeams = room.battlefield.eliminatedTeams.filter(
+            (t) => t !== nextEntry.teamCode
+          );
+        }
+      }
+
+      if (room.battlefield.contenders.length === 0) {
+        return { success: false, error: 'No teams in the hand-raise queue to enter Battlefield' };
+      }
+
+      room.battlefield.isActive = true;
+      const vsText = room.battlefield.contenders.map((c) => c.teamCode).join(' vs ');
+      room.lastActionMessage = `⚔️ BATTLEFIELD ACTIVE: ${vsText}!`;
+
+      await persistRoomState(room).catch(console.warn);
+      this.notify(code, 'battlefield:updated', room.battlefield);
+      this.notify(code, 'state:sync', room);
+      return { success: true };
+    });
+  }
+
+  /**
+   * Battlefield: A contender goes Out / Drops Out -> removes them and auto-promotes #next from waiting queue
+   */
+  public async battlefieldDropOut(
+    roomCode: string,
+    requesterId: string,
+    targetTeamCode?: FranchiseCode
+  ): Promise<{ success: boolean; error?: string }> {
+    const code = roomCode.toUpperCase();
+    return acquireRoomLock(code, async () => {
+      const room = rooms.get(code);
+      if (!room) return { success: false, error: 'Room not found' };
+
+      this.ensureHandRaiseDefaults(room);
+      const requester = room.users[requesterId];
+      const isAuctioneer = this.isAuctioneerAuthorized(room, requesterId);
+      const teamToDrop = targetTeamCode || (requester?.franchiseCode as FranchiseCode | undefined);
+
+      if (!teamToDrop) {
+        return { success: false, error: 'No franchise specified to drop out' };
+      }
+
+      if (!isAuctioneer && requester?.franchiseCode !== teamToDrop) {
+        return { success: false, error: 'Only the Auctioneer or members of that franchise can drop out' };
+      }
+
+      const slotIdx = room.battlefield.contenders.findIndex((c) => c.teamCode === teamToDrop);
+      if (slotIdx === -1) {
+        // Also support lowering hand cleanly if they were still in waiting queue
+        const qIdx = room.handRaiseQueue.findIndex((q) => q.teamCode === teamToDrop);
+        if (qIdx !== -1) {
+          room.handRaiseQueue.splice(qIdx, 1);
+          Object.values(room.users).forEach((u) => {
+            if (u.franchiseCode === teamToDrop) {
+              u.handRaised = false;
+              u.handRaiseOrder = null;
+            }
+          });
+          await persistRoomState(room).catch(console.warn);
+          this.notify(code, 'state:sync', room);
+          return { success: true };
+        }
+        return { success: false, error: `${teamToDrop} is not in the active Battlefield` };
+      }
+
+      // Remove dropped team & clear their hand raise
+      room.battlefield.contenders.splice(slotIdx, 1);
+      if (!room.battlefield.eliminatedTeams.includes(teamToDrop)) {
+        room.battlefield.eliminatedTeams.push(teamToDrop);
+      }
+      Object.values(room.users).forEach((u) => {
+        if (u.franchiseCode === teamToDrop) {
+          u.handRaised = false;
+          u.handRaiseOrder = null;
+        }
+      });
+
+      // Sort queue ascending by sequenceOrder and auto-promote lowest waiting entry into open slot
+      room.handRaiseQueue.sort((a, b) => a.sequenceOrder - b.sequenceOrder);
+      let promotedEntry: HandRaiseEntry | undefined;
+      while (room.handRaiseQueue.length > 0 && !promotedEntry) {
+        const candidate = room.handRaiseQueue.shift()!;
+        if (!room.battlefield.contenders.some((c) => c.teamCode === candidate.teamCode)) {
+          promotedEntry = candidate;
+        }
+      }
+
+      if (promotedEntry) {
+        // Insert into the exact vacated slot so the remaining rival stays put cleanly
+        room.battlefield.contenders.splice(slotIdx, 0, promotedEntry);
+        room.battlefield.eliminatedTeams = room.battlefield.eliminatedTeams.filter(
+          (t) => t !== promotedEntry!.teamCode
+        );
+        room.lastActionMessage = `🏳️ ${teamToDrop} bowed out! ${promotedEntry.teamCode} (#${promotedEntry.sequenceOrder}) auto-promoted into Battlefield!`;
+      } else if (room.battlefield.contenders.length === 1) {
+        const survivor = room.battlefield.contenders[0];
+        room.lastActionMessage = `🏳️ ${teamToDrop} bowed out! 🏆 ${survivor.teamCode} is the last team standing in Battlefield!`;
+      } else {
+        room.battlefield.isActive = false;
+        room.lastActionMessage = `🏳️ ${teamToDrop} bowed out. Battlefield cleared.`;
+      }
+
+      await persistRoomState(room).catch(console.warn);
+      this.notify(code, 'battlefield:updated', room.battlefield);
+      this.notify(code, 'state:sync', room);
+      return { success: true };
+    });
+  }
+
+  /**
+   * Battlefield: Auctioneer logs a verbal/voice bid for one of the Battlefield contenders
+   */
+  public async battlefieldBid(
+    roomCode: string,
+    auctioneerId: string,
+    teamCode: FranchiseCode,
+    incrementLakhs?: number
+  ): Promise<{ success: boolean; error?: string; bid?: BidRecord }> {
+    const code = roomCode.toUpperCase();
+    return acquireRoomLock(code, async () => {
+      const room = rooms.get(code);
+      if (!room) return { success: false, error: 'Room not found' };
+
+      if (!this.isAuctioneerAuthorized(room, auctioneerId)) {
+        return { success: false, error: 'Only the active Auctioneer can log verbal Battlefield bids' };
+      }
+
+      if (room.isAuctionPaused) {
+        return { success: false, error: 'Auction is currently paused by the Auctioneer' };
+      }
+
+      if (!room.activePlayer) {
+        return { success: false, error: 'No active player on the auction block' };
+      }
+
+      const team = room.teams[teamCode];
+      if (!team) return { success: false, error: `Invalid franchise: ${teamCode}` };
+
+      const hasBids = room.highestBidderTeam !== null && room.currentBid > 0;
+      if (room.highestBidderTeam === teamCode && !incrementLakhs) {
+        return { success: false, error: `${teamCode} already holds the highest bid` };
+      }
+
+      const nextBidAmount =
+        incrementLakhs && incrementLakhs > 0
+          ? hasBids
+            ? room.currentBid + incrementLakhs
+            : Math.max(room.activePlayer.basePrice, room.activePlayer.basePrice + incrementLakhs)
+          : getNextBidAmount(room.currentBid, hasBids, room.activePlayer.basePrice);
+
+      if (team.remainingPurse < nextBidAmount) {
+        return {
+          success: false,
+          error: `${team.name} only has ₹${(team.remainingPurse / 100).toFixed(2)} Cr remaining purse.`,
+        };
+      }
+
+      const maxSquad = room.settings.maxSquadSize || 25;
+      if (team.squad.length >= maxSquad) {
+        return { success: false, error: `${team.name} squad is full (${maxSquad} players).` };
+      }
+
+      const maxOverseas = room.settings.maxOverseas || 8;
+      if (room.activePlayer.isOverseas && team.overseasCount >= maxOverseas) {
+        return { success: false, error: `${team.name} already reached ${maxOverseas} overseas limit.` };
+      }
+
+      const contender = room.battlefield?.contenders.find((c) => c.teamCode === teamCode);
+      const bidRecord: BidRecord = {
+        id: `bf_bid_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+        playerId: room.activePlayer.id,
+        amount: nextBidAmount,
+        teamCode,
+        teamName: team.name,
+        userId: contender?.userId || `bf_${teamCode}`,
+        userName: contender?.userName || `${teamCode} Voice Table`,
+        timestamp: Date.now(),
+      };
+
+      room.currentBid = nextBidAmount;
+      room.highestBidderTeam = teamCode;
+      room.highestBidderUserId = bidRecord.userId;
+      room.bidHistory.unshift(bidRecord);
+      room.phase = 'BIDDING_OPEN';
+      room.timerEndsAt = null;
+      room.lastActionMessage = `⚔️ [Voice Call] ${team.name} bids ₹${(nextBidAmount / 100).toFixed(2)} Cr!`;
+
+      await persistRoomState(room).catch(console.warn);
+
+      this.notify(code, 'bid:accepted', {
+        bid: bidRecord,
+        currentBid: nextBidAmount,
+        highestBidderTeam: teamCode,
+        timerEndsAt: null,
+        message: room.lastActionMessage,
+      });
+      this.notify(code, 'state:sync', room);
+      return { success: true, bid: bidRecord };
+    });
+  }
+
+  /**
+   * Battlefield: Auctioneer closes Battlefield and returns active contenders back to waiting queue
+   */
+  public async closeBattlefield(
+    roomCode: string,
+    auctioneerId: string
+  ): Promise<{ success: boolean; error?: string }> {
+    const code = roomCode.toUpperCase();
+    return acquireRoomLock(code, async () => {
+      const room = rooms.get(code);
+      if (!room) return { success: false, error: 'Room not found' };
+
+      if (!this.isAuctioneerAuthorized(room, auctioneerId)) {
+        return { success: false, error: 'Only the active Auctioneer can close the Battlefield' };
+      }
+
+      this.ensureHandRaiseDefaults(room);
+      room.battlefield.contenders.forEach((c) => {
+        if (!room.handRaiseQueue.some((q) => q.teamCode === c.teamCode)) {
+          room.handRaiseQueue.push(c);
+        }
+      });
+      room.handRaiseQueue.sort((a, b) => a.sequenceOrder - b.sequenceOrder);
+      room.battlefield = { isActive: false, contenders: [], eliminatedTeams: [] };
+      room.lastActionMessage = 'Battlefield paused — contenders returned to incremental queue.';
+
+      await persistRoomState(room).catch(console.warn);
+      this.notify(code, 'battlefield:updated', room.battlefield);
+      this.notify(code, 'state:sync', room);
+      return { success: true };
+    });
+  }
+
+  /**
+   * Auctioneer Reset Bid: resets active player's current bid back to opening base price
+   */
+  public async resetBid(
+    roomCode: string,
+    auctioneerId: string
+  ): Promise<{ success: boolean; error?: string }> {
+    const code = roomCode.toUpperCase();
+    return acquireRoomLock(code, async () => {
+      const room = rooms.get(code);
+      if (!room) return { success: false, error: 'Room not found' };
+
+      if (!this.isAuctioneerAuthorized(room, auctioneerId)) {
+        return { success: false, error: 'Only the active Auctioneer can reset bids' };
+      }
+
+      if (!room.activePlayer) {
+        return { success: false, error: 'No active player on the block' };
+      }
+
+      const activeId = room.activePlayer.id;
+      room.currentBid = 0;
+      room.highestBidderTeam = null;
+      room.highestBidderUserId = null;
+      room.bidHistory = room.bidHistory.filter((b) => b.playerId !== activeId);
+      room.phase = 'BIDDING_OPEN';
+      room.lastActionMessage = `🔄 Auctioneer reset bids for ${room.activePlayer.name} back to Base Price ₹${(room.activePlayer.basePrice / 100).toFixed(2)} Cr.`;
+
+      await persistRoomState(room).catch(console.warn);
+      this.notify(code, 'state:sync', room);
+      return { success: true };
+    });
   }
 
   public getRoomState(roomCode: string): AuctionRoomState | undefined {
@@ -772,8 +1252,8 @@ export class AuctionEngine {
     if (!room) return { success: false, error: 'Room not found' };
 
     const requester = room.users[requesterId];
-    if (!requester || (!requester.isHost && requester.role !== 'AUCTIONEER')) {
-      return { success: false, error: 'Only the Host or Auctioneer can start the live auction' };
+    if (!requester || !this.isAuctioneerAuthorized(room, requesterId)) {
+      return { success: false, error: 'Only the active Auctioneer can start the live auction' };
     }
 
     if (room.phase !== 'LOBBY') {
@@ -803,7 +1283,7 @@ export class AuctionEngine {
   }
 
   /**
-   * Helper: verify auctioneer / host authority
+   * Helper: verify strict single-authoritative auctioneer authority
    */
   public isAuctioneerAuthorized(room: AuctionRoomState, auctioneerId: string): boolean {
     if (!room) return false;
@@ -816,19 +1296,8 @@ export class AuctionEngine {
       if (room.hostId === 'system_host') room.hostId = auctioneerId;
       return true;
     }
-    if (room.auctioneerId === auctioneerId || room.hostId === auctioneerId) {
-      return true;
-    }
-    const user = room.users[auctioneerId];
-    if (user) {
-      if (user.email && user.email.toLowerCase() === SUPER_ADMIN_EMAIL.toLowerCase()) return true;
-      if (user.role === 'AUCTIONEER' || user.role === 'HOST' || user.isHost) return true;
-    }
-    if (Object.keys(room.users).length <= 1) {
-      room.auctioneerId = auctioneerId;
-      return true;
-    }
-    return false;
+    // Strict authoritative check: ONLY the current room.auctioneerId holds Auctioneer powers
+    return room.auctioneerId === auctioneerId;
   }
 
   public endAuction(roomCode: string, requesterId: string): { success: boolean; error?: string } {
@@ -836,12 +1305,15 @@ export class AuctionEngine {
     if (!room) return { success: false, error: 'Room not found' };
 
     if (!this.isAuctioneerAuthorized(room, requesterId)) {
-      return { success: false, error: 'Only the Auctioneer or Host can officially end the auction' };
+      return { success: false, error: 'Only the active Auctioneer can officially end the auction' };
     }
 
     room.phase = 'COMPLETED';
     room.activePlayer = null;
     room.currentBid = 0;
+    room.highestBidderTeam = null;
+    room.highestBidderUserId = null;
+    this.resetLotHandRaises(room);
     room.lastActionMessage = '🏆 LIVE AUCTION OFFICIALLY CONCLUDED! All franchises and final squad rosters are locked.';
 
     // Directly guarantee persistence to conductedStore
@@ -942,6 +1414,7 @@ export class AuctionEngine {
     room.isTimerPaused = false;
     room.rtmState = null;
     room.timerEndsAt = null; // Manual auctioneer pacing (no countdown timer deadline)
+    this.resetLotHandRaises(room);
     room.lastActionMessage = `Player Nominated: ${player.name} (${player.role}, ${player.country}) at Base Price ₹${(player.basePrice / 100).toFixed(2)} Cr!`;
 
     persistPoolPlayerStatus(roomCode, player.name, 'ON_BLOCK').catch(console.warn);
@@ -1096,6 +1569,7 @@ export class AuctionEngine {
     room.highestBidderUserId = null;
     room.timerEndsAt = null;
     room.phase = 'IDLE';
+    this.resetLotHandRaises(room);
     room.lastActionMessage = `Player Skipped: ${active.name} deferred to later rounds.`;
 
     persistPoolPlayerStatus(roomCode, active.name, 'PENDING').catch(console.warn);
@@ -1478,6 +1952,7 @@ export class AuctionEngine {
 
     room.phase = 'SOLD';
     room.timerEndsAt = null;
+    this.resetLotHandRaises(room);
     room.lastActionMessage = `SOLD! ${player.name} bought by ${winningTeam.name} for ₹${(finalAmount / 100).toFixed(2)} Cr!`;
 
     // Persist to PostgreSQL database
@@ -1499,6 +1974,8 @@ export class AuctionEngine {
         room.currentBid = 0;
         room.highestBidderTeam = null;
         room.highestBidderUserId = null;
+        this.resetLotHandRaises(room);
+        persistRoomState(room).catch(console.warn);
         this.notify(roomCode, 'state:sync', room);
       }
     }, 2500);
@@ -1523,6 +2000,7 @@ export class AuctionEngine {
 
     room.phase = 'UNSOLD';
     room.timerEndsAt = null;
+    this.resetLotHandRaises(room);
     room.lastActionMessage = `UNSOLD! No bids placed for ${player.name}.`;
 
     persistPoolPlayerStatus(roomCode, player.name, 'UNSOLD').catch(console.warn);
@@ -1541,6 +2019,8 @@ export class AuctionEngine {
         room.currentBid = 0;
         room.highestBidderTeam = null;
         room.highestBidderUserId = null;
+        this.resetLotHandRaises(room);
+        persistRoomState(room).catch(console.warn);
         this.notify(roomCode, 'state:sync', room);
       }
     }, 2000);
@@ -1560,9 +2040,8 @@ export class AuctionEngine {
     const room = rooms.get(roomCode.toUpperCase());
     if (!room) return { success: false, error: 'Room not found' };
 
-    const user = room.users[requesterId];
-    if (!user || (user.role !== 'AUCTIONEER' && !user.isHost)) {
-      return { success: false, error: 'Only the Auctioneer or Host can upload the master workbook' };
+    if (!this.isAuctioneerAuthorized(room, requesterId)) {
+      return { success: false, error: 'Only the active Auctioneer can upload the master workbook' };
     }
 
     try {
@@ -1711,9 +2190,8 @@ export class AuctionEngine {
     const room = rooms.get(roomCode.toUpperCase());
     if (!room) return { success: false, error: 'Room not found' };
 
-    const user = room.users[requesterId];
-    if (!user || (user.role !== 'AUCTIONEER' && !user.isHost)) {
-      return { success: false, error: 'Only the Auctioneer or Host can upload players' };
+    if (!this.isAuctioneerAuthorized(room, requesterId)) {
+      return { success: false, error: 'Only the active Auctioneer can upload players' };
     }
 
     if (!Array.isArray(playersData) || playersData.length === 0) {
@@ -1776,9 +2254,8 @@ export class AuctionEngine {
     const room = rooms.get(roomCode.toUpperCase());
     if (!room) return { success: false, error: 'Room not found' };
 
-    const user = room.users[requesterId];
-    if (!user || (user.role !== 'AUCTIONEER' && !user.isHost)) {
-      return { success: false, error: 'Only the Auctioneer or Host can upload retained squads' };
+    if (!this.isAuctioneerAuthorized(room, requesterId)) {
+      return { success: false, error: 'Only the active Auctioneer can upload retained squads' };
     }
 
     if (!Array.isArray(retainedPlayers) || retainedPlayers.length === 0) {
@@ -1886,9 +2363,8 @@ export class AuctionEngine {
     const room = rooms.get(roomCode.toUpperCase());
     if (!room) return { success: false, error: 'Room not found' };
 
-    const user = room.users[auctioneerId];
-    if (!user || user.role !== 'AUCTIONEER') {
-      return { success: false, error: 'Only the Auctioneer can add custom players' };
+    if (!this.isAuctioneerAuthorized(room, auctioneerId)) {
+      return { success: false, error: 'Only the active Auctioneer can add custom players' };
     }
 
     const newPlayer: Player = {

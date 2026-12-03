@@ -31,38 +31,38 @@ const TOUR_STEPS_BY_ROLE: Record<TourRole, TourStep[]> = {
   TEAM: [
     {
       target: 'stage',
-      title: 'Live Auction Stage',
+      title: 'Player on the Block',
       description:
-        'Watch the active player on the block, base price, and real-time paddle-raise battle.',
-      badge: 'CENTER BROADCAST STAGE',
+        'Left column shows the live player card, base price, current highest bid, and leading franchise.',
+      badge: 'LEFT STAGE',
+    },
+    {
+      target: 'battlefield',
+      title: 'Voice Queue & Battlefield',
+      description:
+        'Click Raise Hand to enter the ordered queue (#1, #2, #3...). Top 2 contenders enter the 1v1 Voice Battlefield!',
+      badge: 'VOICE BIDDING ARENA',
+    },
+    {
+      target: 'team-grid',
+      title: '10 Franchise Hover Cards',
+      description:
+        'Right column displays all 10 teams. Hover any team to see participants; green borders light up whenever a team speaks!',
+      badge: '10 FRANCHISE GRID',
     },
     {
       target: 'primary-action',
-      title: 'Raise Your Paddle',
+      title: 'Raise / Lower Hand Control',
       description:
-        'Click BID to raise the current bid for your locked franchise. Your remaining purse and 25-squad / 8-overseas limits update live.',
-      badge: 'FRANCHISE BIDDING BLOCK',
+        'Raise Hand adds your team to the atomic sequence queue; click Lower Hand anytime to step out.',
+      badge: 'FRANCHISE BIDDING',
     },
     {
       target: 'comms-dock',
       title: 'Voice Routing & Camera',
       description:
-        'Switch between Muted, your private Team Huddle (only your franchise hears you), and Main Stage to speak to the whole auction.',
-      badge: 'LIVE VOICE & VIDEO COMMS',
-    },
-    {
-      target: 'video-strip',
-      title: 'Live Video & Active Speakers',
-      description:
-        'See live camera feeds and glowing green speaker rings whenever someone talks on the floor.',
-      badge: 'STUDIO CALL RAIL',
-    },
-    {
-      target: 'teams-drawer-btn',
-      title: 'All 10 Teams & Purses',
-      description:
-        'Open the slide-out drawer anytime to inspect rival purses, overseas slots, and bought players.',
-      badge: 'FRANCHISE STANDINGS',
+        'Switch between Muted, private Team Huddle, and Main Floor to speak to the Auctioneer.',
+      badge: 'LIVE VOICE & VIDEO',
     },
     {
       target: 'chat-drawer-btn',
@@ -82,31 +82,31 @@ const TOUR_STEPS_BY_ROLE: Record<TourRole, TourStep[]> = {
     },
     {
       target: 'stage',
-      title: 'Center Broadcast Stage',
+      title: 'Player Broadcast Stage',
       description:
-        'Filter by player pool and nominate players onto the live TV broadcast stage.',
+        'Filter by player pool and nominate players onto the left stage.',
       badge: 'STAGE CONTROLS',
+    },
+    {
+      target: 'battlefield',
+      title: 'Battlefield Voice Bidding',
+      description:
+        'Launch the top 2 hand-raised teams into 1v1 voice battle, log verbal bids quickly, and auto-promote when a team drops out.',
+      badge: '1v1 BATTLEFIELD',
+    },
+    {
+      target: 'team-grid',
+      title: '10 Franchise Purse Monitor',
+      description:
+        'Track all 10 purses and squad sizes at a glance, hover for participants, and see live green active-speaker rings.',
+      badge: '10 FRANCHISE GRID',
     },
     {
       target: 'primary-action',
       title: 'Auctioneer Hammer Controls',
       description:
-        'Control the live block—Nominate, Pause, or drop the gavel with Hammer SOLD / UNSOLD.',
+        'Nominate, Pause, Reset Bid, or drop the gavel with Hammer SOLD / UNSOLD.',
       badge: 'TACTICAL GAVEL',
-    },
-    {
-      target: 'comms-dock',
-      title: 'Auctioneer Stage Mic & Camera',
-      description:
-        'Broadcast your voice and camera to the Main Stage. Private franchise huddles remain isolated to teams.',
-      badge: 'BROADCASTER COMMS',
-    },
-    {
-      target: 'teams-drawer-btn',
-      title: 'Live Purse & Squad Monitor',
-      description:
-        "Track every franchise's remaining purse and squad count in real time.",
-      badge: 'AUCTION OVERSIGHT',
     },
     {
       target: 'chat-drawer-btn',
@@ -121,22 +121,22 @@ const TOUR_STEPS_BY_ROLE: Record<TourRole, TourStep[]> = {
       target: 'stage',
       title: 'Live Auction Broadcast',
       description:
-        'Follow every player nomination, live bid war, and hammer drop in real time.',
+        'Follow every player nomination, live bid war, and hammer drop in real time on the left stage.',
       badge: 'LIVE STAGE',
     },
     {
-      target: 'video-strip',
-      title: 'Live Studio Cameras',
+      target: 'battlefield',
+      title: 'Voice Queue & Battlefield',
       description:
-        'Watch the Auctioneer and franchise tables live as bids come in.',
-      badge: 'STUDIO CAMERAS',
+        'Watch the ordered hand-raise queue and 1v1 Battlefield battles unfold live.',
+      badge: 'VOICE BATTLEFIELD',
     },
     {
-      target: 'teams-drawer-btn',
-      title: 'Franchise Purses & Squads',
+      target: 'team-grid',
+      title: 'Franchise Purses & Speakers',
       description:
-        "Inspect all 10 teams' remaining budgets and updated rosters anytime.",
-      badge: 'LEADERBOARD',
+        'Hover any of the 10 team cards to see team representatives or click to view rosters.',
+      badge: '10 TEAM CARDS',
     },
     {
       target: 'chat-drawer-btn',

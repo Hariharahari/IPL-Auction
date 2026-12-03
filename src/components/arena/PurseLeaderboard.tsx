@@ -16,8 +16,8 @@ interface PurseLeaderboardProps {
 }
 
 export const PurseLeaderboard: React.FC<PurseLeaderboardProps> = ({ speakingFranchises }) => {
-  const { room, role, isHost, franchiseCode: userFranchise, userId } = useAuctionStore();
-  const isAuctioneer = role === 'AUCTIONEER' || isHost || room?.auctioneerId === userId;
+  const { room, franchiseCode: userFranchise, userId } = useAuctionStore();
+  const isAuctioneer = !!userId && room?.auctioneerId === userId;
   const highestBidderTeam = room?.highestBidderTeam;
   const [selectedFranchise, setSelectedFranchise] = useState<FranchiseCode | null>(null);
   const [playingXIFranchise, setPlayingXIFranchise] = useState<FranchiseCode | null>(null);

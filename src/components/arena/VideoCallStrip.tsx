@@ -516,7 +516,7 @@ export const VideoCallStrip: React.FC = memo(() => {
     return unsubscribe;
   }, []);
 
-  const isAuctioneer = role === 'AUCTIONEER' || room?.auctioneerId === userId;
+  const isAuctioneer = !!userId && room?.auctioneerId === userId;
   const auctioneerUser = room?.auctioneerId && room?.users ? room.users[room.auctioneerId] : null;
 
   // Build list of other participants safely

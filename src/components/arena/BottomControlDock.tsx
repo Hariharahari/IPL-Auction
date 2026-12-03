@@ -17,7 +17,8 @@ import {
   Shield,
   MessageSquare,
   Zap,
-  Flame,
+  RotateCcw,
+  Swords,
   Users,
 } from 'lucide-react';
 import { useAuctionStore } from '@/store/auctionStore';
@@ -60,7 +61,6 @@ export const BottomControlDock: React.FC<BottomControlDockProps> = ({
     userId,
     userName,
     role,
-    isHost,
     franchiseCode,
     micRoute,
     setMicRoute,
@@ -71,7 +71,8 @@ export const BottomControlDock: React.FC<BottomControlDockProps> = ({
     resetUnreadChat,
     isHandRaised,
     toggleHandRaise,
-    placeBid,
+    battlefieldDropOut,
+    resetBid,
     nominateNext,
     skipPlayer,
     hammerUnsold,
@@ -79,15 +80,14 @@ export const BottomControlDock: React.FC<BottomControlDockProps> = ({
     simulateBid,
   } = useAuctionStore();
 
-  const isAuctioneerOrHost =
-    role === 'AUCTIONEER' ||
-    isHost ||
-    room?.auctioneerId === userId ||
-    room?.hostId === userId;
+  // Strict reactive role check: ONLY current room.auctioneerId holds Auctioneer controls
+  const isAuctioneer = !!userId && room?.auctioneerId === userId;
 
-  const [isBidding, setIsBidding] = useState(false);
+  const [isResettingBid, setIsResettingBid] = useState(false);
   const [isDrawing, setIsDrawing] = useState(false);
   const [isSkipping, setIsSkipping] = useState(false);
+  const [handBusy, setHandBusy] = useState(false);
+  const [dockNotice, setDockNotice] = useState<string | null>(null);
   const [cameraLoading, setCameraLoading] = useState(false);
   const [isMounted, setIsMounted] = useState(false);
 
@@ -99,39 +99,54 @@ export const BottomControlDock: React.FC<BottomControlDockProps> = ({
   const userFranchise = franchiseCode ? FRANCHISES[franchiseCode] : null;
   const myTeamState = franchiseCode && room?.teams ? room.teams[franchiseCode] : null;
 
+  // Incremental queue & battlefield status for user's franchise
+  const sortedQueue = [...(room?.handRaiseQueue || [])].sort(
+    (a, b) => a.sequenceOrder - b.sequenceOrder
+  );
+  const myQueueIndex = franchiseCode
+    ? sortedQueue.findIndex((q) => q.teamCode === franchiseCode)
+    : -1;
+  const isTeamInQueue = myQueueIndex !== -1 || isHandRaised;
+  const isTeamInBattlefield =
+    !!franchiseCode &&
+    !!room?.battlefield?.contenders?.some((c) => c.teamCode === franchiseCode);
+
   // Calculate next bid amount
   const hasBids = !!room?.highestBidderTeam;
   const nextBidAmount = activePlayer
     ? getNextBidAmount(room?.currentBid || 0, hasBids, activePlayer.basePrice)
     : 0;
 
-  // Validate bid state for current user
-  let canBid = false;
-  let bidDisabledReason = '';
-
-  if (room?.isAuctionPaused) {
-    canBid = false;
-    bidDisabledReason = 'Auction Paused';
-  } else if (!activePlayer) {
-    canBid = false;
-    bidDisabledReason = 'Stage Idle';
-  } else if (room && franchiseCode && room.users[userId]) {
-    const validation = validateBid(room, franchiseCode, room.users[userId]);
-    canBid = validation.valid;
-    bidDisabledReason = validation.error || '';
-  } else if (!franchiseCode) {
-    bidDisabledReason = 'Join a franchise to bid';
-  } else if (role === 'AUCTIONEER') {
-    bidDisabledReason = 'Auctioneer cannot bid';
-  }
-
-  const handlePlaceBid = async () => {
-    if (!canBid || isBidding) return;
-    setIsBidding(true);
+  const handleToggleHand = async () => {
+    if (handBusy) return;
+    setHandBusy(true);
+    setDockNotice(null);
     try {
-      await placeBid();
+      if (isTeamInBattlefield && franchiseCode) {
+        const res = await battlefieldDropOut(franchiseCode);
+        if (!res.success && res.error) {
+          setDockNotice(res.error);
+          setTimeout(() => setDockNotice(null), 3000);
+        }
+      } else {
+        const res = await toggleHandRaise();
+        if (!res.success && res.error) {
+          setDockNotice(res.error);
+          setTimeout(() => setDockNotice(null), 3000);
+        }
+      }
     } finally {
-      setIsBidding(false);
+      setHandBusy(false);
+    }
+  };
+
+  const handleResetBid = async () => {
+    if (isResettingBid) return;
+    setIsResettingBid(true);
+    try {
+      await resetBid();
+    } finally {
+      setIsResettingBid(false);
     }
   };
 
@@ -192,7 +207,7 @@ export const BottomControlDock: React.FC<BottomControlDockProps> = ({
             <span className="hidden md:inline">Mute</span>
           </button>
 
-          {!isAuctioneerOrHost && role === 'TEAM_MEMBER' && franchiseCode && (
+          {!isAuctioneer && role === 'TEAM_MEMBER' && franchiseCode && (
             <button
               onClick={() => handleMicRoute('TEAM')}
               className={`p-2 rounded-lg text-xs font-display font-bold transition flex items-center gap-1 cursor-pointer uppercase tracking-wider ${
@@ -248,9 +263,15 @@ export const BottomControlDock: React.FC<BottomControlDockProps> = ({
       </div>
 
       {/* CENTER GROUP: Primary Auction Action */}
-      <div data-tour="primary-action" className="flex items-center gap-2 font-display" suppressHydrationWarning>
-        {isMounted && isAuctioneerOrHost ? (
-          /* AUCTIONEER ACTION SUITE */
+      <div data-tour="primary-action" className="flex items-center gap-2 font-display relative" suppressHydrationWarning>
+        {dockNotice && (
+          <div className="absolute -top-11 left-1/2 -translate-x-1/2 whitespace-nowrap bg-rose-950/95 border border-rose-500 text-rose-200 text-xs font-sans px-3 py-1.5 rounded-lg shadow-xl z-50">
+            {dockNotice}
+          </div>
+        )}
+
+        {isMounted && isAuctioneer ? (
+          /* AUCTIONEER ACTION SUITE (Strictly derived from room.auctioneerId === userId) */
           activePlayer ? (
             <div className="flex items-center gap-2">
               {/* Skip / Defer */}
@@ -285,6 +306,19 @@ export const BottomControlDock: React.FC<BottomControlDockProps> = ({
                 <span className="hidden md:inline">{room?.isAuctionPaused ? 'Resume' : 'Pause'}</span>
               </button>
 
+              {/* Reset Bid */}
+              {(room?.currentBid || 0) > 0 && (
+                <button
+                  onClick={handleResetBid}
+                  disabled={isResettingBid}
+                  className="bg-[#070D26] hover:bg-amber-950/60 text-amber-300 border border-amber-500/40 text-xs font-bold py-2.5 px-3 rounded-xl flex items-center gap-1.5 transition cursor-pointer uppercase tracking-wider disabled:opacity-50"
+                  title="Reset active player's bid back to opening base price"
+                >
+                  <RotateCcw className="w-3.5 h-3.5 text-amber-400" />
+                  <span className="hidden lg:inline">Reset Bid</span>
+                </button>
+              )}
+
               {/* Hammer UNSOLD */}
               <button
                 onClick={() => hammerUnsold()}
@@ -308,7 +342,7 @@ export const BottomControlDock: React.FC<BottomControlDockProps> = ({
               {/* Solo Test Bid As Dropdown */}
               <div className="hidden xl:flex items-center gap-1 bg-[#050922] border border-amber-500/30 px-2 py-1.5 rounded-xl">
                 <Zap className="w-3.5 h-3.5 text-amber-400" />
-                <span className="text-[10px] text-amber-400 font-bold uppercase tracking-wider">Test Bid:</span>
+                <span className="text-[10px] text-amber-400 font-bold uppercase tracking-wider">Quick Bid:</span>
                 <select
                   defaultValue=""
                   onChange={(e) => {
@@ -327,23 +361,6 @@ export const BottomControlDock: React.FC<BottomControlDockProps> = ({
                   ))}
                 </select>
               </div>
-
-              {/* Hand Raise Notice for Auctioneer */}
-              {Object.values(room?.users || {}).filter((u) => u.handRaised).length > 0 && (
-                <div
-                  className="bg-amber-400 text-slate-950 font-black text-xs py-2 px-3 rounded-xl flex items-center gap-1.5 shadow-lg shadow-amber-500/30 animate-bounce cursor-default uppercase tracking-wider"
-                  title={`Hands Raised to Bid: ${Object.values(room?.users || {})
-                    .filter((u) => u.handRaised)
-                    .map((u) => `${u.name} (${u.franchiseCode || 'Spectator'})`)
-                    .join(', ')}`}
-                >
-                  <span className="text-sm">✋</span>
-                  <span>
-                    {Object.values(room?.users || {}).filter((u) => u.handRaised).length} Hand
-                    {Object.values(room?.users || {}).filter((u) => u.handRaised).length > 1 ? 's' : ''} Raised
-                  </span>
-                </div>
-              )}
             </div>
           ) : (
             /* Idle Stage Auctioneer Actions */
@@ -375,27 +392,10 @@ export const BottomControlDock: React.FC<BottomControlDockProps> = ({
                 {room?.isAuctionPaused ? <Play className="w-4 h-4 fill-current" /> : <Pause className="w-4 h-4" />}
                 <span className="hidden sm:inline">{room?.isAuctionPaused ? 'Resume' : 'Pause'}</span>
               </button>
-
-              {/* Hand Raise Notice for Auctioneer */}
-              {Object.values(room?.users || {}).filter((u) => u.handRaised).length > 0 && (
-                <div
-                  className="bg-amber-400 text-slate-950 font-black text-xs py-2 px-3 rounded-xl flex items-center gap-1.5 shadow-lg shadow-amber-500/30 animate-bounce cursor-default uppercase tracking-wider"
-                  title={`Hands Raised to Bid: ${Object.values(room?.users || {})
-                    .filter((u) => u.handRaised)
-                    .map((u) => `${u.name} (${u.franchiseCode || 'Spectator'})`)
-                    .join(', ')}`}
-                >
-                  <span className="text-sm">✋</span>
-                  <span>
-                    {Object.values(room?.users || {}).filter((u) => u.handRaised).length} Hand
-                    {Object.values(room?.users || {}).filter((u) => u.handRaised).length > 1 ? 's' : ''} Raised
-                  </span>
-                </div>
-              )}
             </div>
           )
         ) : (
-          /* PARTICIPANT MANUAL VOICE BIDDING SUITE (HAND RAISE) */
+          /* PARTICIPANT MANUAL VOICE BIDDING SUITE (RAISE HAND <-> LOWER HAND) */
           <div className="flex items-center gap-2 sm:gap-3">
             {/* Live Remaining Purse Pill */}
             {myTeamState && userFranchise && (
@@ -407,19 +407,51 @@ export const BottomControlDock: React.FC<BottomControlDockProps> = ({
               </div>
             )}
 
-            {/* Hand Raise Toggle Button */}
-            <button
-              onClick={() => toggleHandRaise()}
-              className={`ipl-slant font-black text-xs sm:text-sm py-2.5 px-6 sm:px-8 flex items-center gap-2 shadow-xl transition transform cursor-pointer uppercase tracking-wider ${
-                isHandRaised
-                  ? 'ipl-gold-gradient text-slate-950 ring-2 ring-amber-300 shadow-amber-500/40 animate-pulse scale-105'
-                  : 'bg-[#070D26] hover:bg-[#0E1A4A] text-amber-300 border border-amber-500/40 hover:scale-102'
-              }`}
-              title={isHandRaised ? 'Click to lower your hand' : 'Raise hand to signal auctioneer you want to bid by voice'}
-            >
-              <span className="text-base">✋</span>
-              <span>{isHandRaised ? 'HAND RAISED (VOICE BID)' : 'RAISE HAND TO BID'}</span>
-            </button>
+            {/* Hand Raise / Lower Hand / Battlefield Out Button */}
+            {franchiseCode ? (
+              <button
+                type="button"
+                onClick={handleToggleHand}
+                disabled={handBusy || !activePlayer || !!room?.isAuctionPaused}
+                className={`ipl-slant font-black text-xs sm:text-sm py-2.5 px-6 sm:px-8 flex items-center gap-2 shadow-xl transition transform cursor-pointer uppercase tracking-wider disabled:opacity-45 disabled:cursor-not-allowed ${
+                  isTeamInBattlefield
+                    ? 'bg-rose-600 hover:bg-rose-500 text-white ring-2 ring-rose-300 shadow-rose-500/40'
+                    : isTeamInQueue
+                    ? 'ipl-gold-gradient text-slate-950 ring-2 ring-amber-300 shadow-amber-500/40 scale-[1.03]'
+                    : 'bg-[#070D26] hover:bg-[#0E1A4A] text-amber-300 border border-amber-500/50 hover:scale-[1.02]'
+                }`}
+                title={
+                  isTeamInBattlefield
+                    ? 'Click to bow out of the active Battlefield'
+                    : isTeamInQueue
+                    ? 'Click to lower your hand and leave the queue'
+                    : 'Raise hand to enter the incremental voice bidding queue'
+                }
+              >
+                {isTeamInBattlefield ? (
+                  <>
+                    <Swords className="w-4 h-4" />
+                    <span>IN BATTLEFIELD • DROP OUT</span>
+                  </>
+                ) : isTeamInQueue ? (
+                  <>
+                    <span className="text-base">✋</span>
+                    <span>
+                      LOWER HAND {myQueueIndex !== -1 ? `(#${myQueueIndex + 1})` : ''}
+                    </span>
+                  </>
+                ) : (
+                  <>
+                    <span className="text-base">✋</span>
+                    <span>RAISE HAND</span>
+                  </>
+                )}
+              </button>
+            ) : (
+              <div className="px-4 py-2 rounded-xl bg-[#050922] border border-white/10 text-xs text-slate-400 uppercase tracking-wider">
+                Spectator Mode • Watching Live Stage
+              </div>
+            )}
           </div>
         )}
       </div>
@@ -427,7 +459,7 @@ export const BottomControlDock: React.FC<BottomControlDockProps> = ({
       {/* RIGHT GROUP: Drawers (Huddle, Teams & Purses, Chat) */}
       <div className="flex items-center gap-2 font-display">
         {/* Huddle Drawer Toggle Button (Only for franchise team members) */}
-        {!isAuctioneerOrHost && role === 'TEAM_MEMBER' && franchiseCode && (
+        {!isAuctioneer && role === 'TEAM_MEMBER' && franchiseCode && (
           <button
             onClick={() => setIsHuddleDrawerOpen(!isHuddleDrawerOpen)}
             className={`p-2.5 rounded-xl text-xs font-bold flex items-center gap-1.5 transition border cursor-pointer uppercase tracking-wider ${
