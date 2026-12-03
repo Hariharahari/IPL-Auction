@@ -160,11 +160,11 @@ export const HeroPlayerStage: React.FC<HeroPlayerStageProps> = ({
             </div>
           )}
 
-          {/* Split Stage: Top Portrait + Broadcast Stack */}
-          <div className="flex flex-col sm:flex-row xl:flex-row items-center gap-4 relative z-10 my-auto">
+          {/* Split Stage: Portrait + Broadcast Stack */}
+          <div className="flex flex-col sm:flex-row items-center sm:items-stretch gap-3.5 relative z-10 my-auto min-w-0">
             {/* Left Framed Portrait / Silhouette Stage */}
             <div className="relative shrink-0 flex items-center justify-center">
-              <div className="relative w-32 h-40 sm:w-36 sm:h-44 rounded-2xl bg-gradient-to-b from-[#121E5C] via-[#091136] to-[#04081E] border-2 border-amber-500/40 p-2 shadow-2xl flex flex-col items-center justify-center overflow-hidden group">
+              <div className="relative w-28 h-36 xl:w-34 xl:h-42 rounded-2xl bg-gradient-to-b from-[#121E5C] via-[#091136] to-[#04081E] border-2 border-amber-500/40 p-2 shadow-2xl flex flex-col items-center justify-center overflow-hidden group">
                 {/* Glowing radial spotlight behind player */}
                 <div
                   className="absolute inset-0 rounded-full blur-xl opacity-40 transition-colors duration-500"
@@ -183,78 +183,80 @@ export const HeroPlayerStage: React.FC<HeroPlayerStageProps> = ({
                 ) : (
                   <BroadcastCricketSilhouette
                     code={highestTeam?.code || 'CSK'}
-                    size="lg"
+                    size="md"
                     className="relative z-10"
                   />
                 )}
 
                 {/* Country / Overseas Badge */}
-                <div className="absolute top-2 left-2 z-20">
+                <div className="absolute top-1.5 left-1.5 z-20">
                   {activePlayer.isOverseas ? (
-                    <div className="ipl-slant bg-amber-400 text-slate-950 font-display font-extrabold text-[10px] px-2.5 py-0.5 tracking-wider flex items-center gap-1 shadow-md">
-                      <Plane className="w-3 h-3" />
+                    <div className="ipl-slant bg-amber-400 text-slate-950 font-display font-extrabold text-[9px] px-2 py-0.5 tracking-wider flex items-center gap-1 shadow-md">
+                      <Plane className="w-2.5 h-2.5" />
                       <span>OVERSEAS</span>
                     </div>
                   ) : (
-                    <div className="ipl-slant bg-emerald-500 text-slate-950 font-display font-extrabold text-[10px] px-2.5 py-0.5 tracking-wider shadow-md">
+                    <div className="ipl-slant bg-emerald-500 text-slate-950 font-display font-extrabold text-[9px] px-2 py-0.5 tracking-wider shadow-md">
                       <span>INDIA</span>
                     </div>
                   )}
                 </div>
 
                 {/* Set Tag Bottom Ribbon */}
-                <div className="absolute bottom-1 right-2 z-20 text-[10px] font-display font-bold uppercase tracking-wider text-amber-300">
+                <div className="absolute bottom-1 right-2 z-20 text-[9px] font-display font-bold uppercase tracking-wider text-amber-300">
                   {activePlayer.set}
                 </div>
               </div>
             </div>
 
-            {/* Right Broadcast Data Stack */}
-            <div className="flex-1 w-full flex flex-col justify-between gap-3">
+            {/* Right Broadcast Data Stack (min-w-0 prevents flex clipping!) */}
+            <div className="flex-1 min-w-0 w-full flex flex-col justify-between gap-2.5">
               {/* Row 1: Role, Country & Base Price */}
-              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 pb-2">
-                <div className="flex items-center gap-2">
-                  <span className="ipl-slant bg-amber-500 text-slate-950 font-display font-extrabold text-xs px-3 py-0.5 uppercase tracking-wider shadow">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 pb-2 min-w-0">
+                <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+                  <span className="ipl-slant bg-amber-500 text-slate-950 font-display font-extrabold text-[11px] px-2.5 py-0.5 uppercase tracking-wider shadow shrink-0">
                     {getRoleBadge(activePlayer.role)}
                   </span>
-                  <span className="text-xs font-semibold text-slate-300 font-sans">
+                  <span className="text-xs font-semibold text-slate-300 font-sans truncate">
                     {activePlayer.country}
                   </span>
                   {activePlayer.previousTeam && (
-                    <span className="text-xs text-slate-400 font-sans">
+                    <span className="text-[11px] text-slate-400 font-sans whitespace-nowrap">
                       • Prev: <strong className="text-white">{activePlayer.previousTeam}</strong>
                     </span>
                   )}
                 </div>
 
                 {/* Base Price Crisp White Angled Slab */}
-                <div className="ipl-slant bg-white text-[#070D26] px-4 py-1 shadow-lg shrink-0 flex items-center gap-2">
-                  <span className="font-display font-bold text-xs uppercase tracking-wider text-slate-600">
+                <div className="ipl-slant bg-white text-[#070D26] px-3 py-0.5 shadow-lg shrink-0 flex items-center gap-1.5 whitespace-nowrap">
+                  <span className="font-display font-bold text-[10px] uppercase tracking-wider text-slate-600">
                     BASE PRICE
                   </span>
-                  <span className="font-display font-extrabold text-lg tabular-nums">
+                  <span className="font-display font-extrabold text-sm xl:text-base tabular-nums">
                     {formatIndianCurrency(activePlayer.basePrice)}
                   </span>
                 </div>
               </div>
 
-              {/* Row 2: Huge Barlow Condensed Player Name */}
-              <div>
-                <h1 className="font-display font-extrabold text-3xl sm:text-4xl xl:text-5xl text-white tracking-tight uppercase leading-none drop-shadow-md truncate">
+              {/* Row 2: Responsive Barlow Condensed Player Name */}
+              <div className="min-w-0">
+                <h1
+                  className="font-display font-extrabold text-white tracking-tight uppercase leading-[1.02] drop-shadow-md break-words"
+                  style={{ fontSize: 'clamp(1.65rem, 2.35vw, 2.75rem)' }}
+                >
                   {activePlayer.name}
                 </h1>
                 {activePlayer.statsSummary && (
-                  <p className="text-xs text-amber-300/80 font-mono mt-1 truncate">
+                  <p className="text-[11px] text-amber-300/80 font-mono mt-1 truncate">
                     {activePlayer.statsSummary}
                   </p>
                 )}
               </div>
 
               {/* Row 3: Dynamic Leading Team TV Banner */}
-              <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3 mt-1">
-                {/* Dynamic Leading Team Bid Slab */}
+              <div className="flex items-stretch min-w-0">
                 <div
-                  className="ipl-slant flex-1 px-4 py-3 shadow-xl transition-all duration-300 flex items-center justify-between gap-4"
+                  className="ipl-slant w-full min-w-0 px-3.5 py-2.5 shadow-xl transition-all duration-300 flex items-center justify-between gap-2.5"
                   style={{
                     background: highestTeam
                       ? franchiseTheme.bannerGradient
@@ -263,29 +265,32 @@ export const HeroPlayerStage: React.FC<HeroPlayerStageProps> = ({
                   }}
                 >
                   {/* Left: Leader Info */}
-                  <div className="flex items-center gap-3">
+                  <div className="flex items-center gap-2.5 min-w-0 flex-1">
                     {highestTeam ? (
-                      <FranchiseLogo code={highestTeam.code} size="md" />
+                      <FranchiseLogo code={highestTeam.code} size="sm" className="shrink-0" />
                     ) : (
-                      <div className="w-9 h-9 rounded-xl bg-amber-500/20 border border-amber-500/40 flex items-center justify-center">
-                        <Flame className="w-5 h-5 text-amber-400 animate-bounce" />
+                      <div className="w-8 h-8 rounded-xl bg-amber-500/20 border border-amber-500/40 flex items-center justify-center shrink-0">
+                        <Flame className="w-4 h-4 text-amber-400 animate-bounce" />
                       </div>
                     )}
-                    <div>
-                      <span className="text-[10px] uppercase font-bold tracking-widest block opacity-85">
+                    <div className="min-w-0 flex-1">
+                      <span className="text-[9px] uppercase font-bold tracking-widest block opacity-85 truncate">
                         {room?.currentBid && room.currentBid > 0
                           ? 'LEADING FRANCHISE BID'
                           : 'OPENING STAGE PRICE'}
                       </span>
-                      <strong className="font-display font-extrabold text-base md:text-lg tracking-tight uppercase block leading-none">
+                      <strong className="font-display font-extrabold text-sm xl:text-base tracking-tight uppercase block leading-tight truncate">
                         {highestTeam ? highestTeam.name : 'AWAITING OPENING BID'}
                       </strong>
                     </div>
                   </div>
 
-                  {/* Right: Big Price Figure */}
-                  <div className="text-right shrink-0">
-                    <span className="font-display font-black text-2xl sm:text-3xl xl:text-4xl tracking-tight tabular-nums block leading-none drop-shadow-md">
+                  {/* Right: Big Price Figure (Never clips outside card) */}
+                  <div className="text-right shrink-0 whitespace-nowrap pl-1">
+                    <span
+                      className="font-display font-black tracking-tight tabular-nums block leading-none drop-shadow-md"
+                      style={{ fontSize: 'clamp(1.25rem, 1.9vw, 2rem)' }}
+                    >
                       {room?.currentBid && room.currentBid > 0
                         ? formatIndianCurrency(room.currentBid)
                         : formatIndianCurrency(activePlayer.basePrice)}
@@ -295,13 +300,13 @@ export const HeroPlayerStage: React.FC<HeroPlayerStageProps> = ({
               </div>
 
               {/* Row 4: Live Paddle-Raise Bid History Strip (Last 4 Bids) */}
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pt-2 border-t border-white/10 mt-1">
-                <div className="flex items-center gap-1.5 shrink-0 text-[10px] font-display font-black text-amber-400 uppercase tracking-widest">
+              <div className="flex items-center justify-between gap-2 pt-2 border-t border-white/10 min-w-0">
+                <div className="flex items-center gap-1 shrink-0 text-[10px] font-display font-black text-amber-400 uppercase tracking-widest">
                   <Gavel className="w-3 h-3 text-amber-400" />
                   <span>PADDLE FEED:</span>
                 </div>
 
-                <div className="flex items-center gap-2 overflow-x-auto no-scrollbar py-0.5 flex-1 max-w-full">
+                <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar py-0.5 flex-1 min-w-0">
                   {recentBids.length > 0 ? (
                     recentBids.map((bid, idx) => {
                       const teamTheme = getFranchiseTheme(bid.teamCode);
@@ -310,9 +315,9 @@ export const HeroPlayerStage: React.FC<HeroPlayerStageProps> = ({
                       return (
                         <div
                           key={bid.id || `${bid.teamCode}-${bid.amount}-${idx}`}
-                          className={`ipl-slant flex items-center gap-2 px-2.5 py-1 shrink-0 transition-all ${
+                          className={`ipl-slant flex items-center gap-1.5 px-2 py-0.5 shrink-0 transition-all ${
                             isLatest
-                              ? 'border-2 border-amber-400 shadow-lg ring-1 ring-amber-400/50 scale-[1.02]'
+                              ? 'border-2 border-amber-400 shadow-lg ring-1 ring-amber-400/50'
                               : 'border border-white/20 opacity-80'
                           }`}
                           style={{
@@ -321,14 +326,14 @@ export const HeroPlayerStage: React.FC<HeroPlayerStageProps> = ({
                           }}
                         >
                           <FranchiseLogo code={bid.teamCode} size="xs" />
-                          <span className="font-display font-black text-xs uppercase tracking-wider">
+                          <span className="font-display font-black text-[11px] uppercase tracking-wider">
                             {bid.teamCode}
                           </span>
-                          <span className="font-display font-extrabold text-xs tabular-nums">
+                          <span className="font-display font-extrabold text-[11px] tabular-nums">
                             {formatIndianCurrency(bid.amount)}
                           </span>
                           {isLatest && (
-                            <span className="bg-amber-400 text-slate-950 font-display font-black text-[9px] px-1.5 py-0.2 rounded uppercase tracking-tight">
+                            <span className="bg-amber-400 text-slate-950 font-display font-black text-[8px] px-1 py-0.2 rounded uppercase tracking-tight">
                               LATEST
                             </span>
                           )}
@@ -336,8 +341,8 @@ export const HeroPlayerStage: React.FC<HeroPlayerStageProps> = ({
                       );
                     })
                   ) : (
-                    <span className="text-[11px] font-display font-medium text-slate-400 italic">
-                      Awaiting opening franchise bid raise ({formatIndianCurrency(activePlayer.basePrice)})
+                    <span className="text-[11px] font-display font-medium text-slate-400 italic truncate">
+                      Awaiting opening bid raise ({formatIndianCurrency(activePlayer.basePrice)})
                     </span>
                   )}
                 </div>
@@ -346,18 +351,18 @@ export const HeroPlayerStage: React.FC<HeroPlayerStageProps> = ({
           </div>
 
           {/* Bottom Live Action Ribbon */}
-          <div className="bg-[#050922]/90 border border-white/10 rounded-xl px-4 py-2 flex items-center justify-between text-xs text-slate-300 relative z-10 mt-2">
-            <div className="flex items-center gap-2">
-              <Radio className="w-4 h-4 text-amber-400 animate-pulse shrink-0" />
-              <span className="font-display font-bold text-amber-400 tracking-wide uppercase">
-                TATA IPL LIVE ARENA:
+          <div className="bg-[#050922]/90 border border-white/10 rounded-xl px-3.5 py-2 flex items-center justify-between gap-2 text-xs text-slate-300 relative z-10 min-w-0">
+            <div className="flex items-center gap-2 min-w-0 flex-1">
+              <Radio className="w-3.5 h-3.5 text-amber-400 animate-pulse shrink-0" />
+              <span className="font-display font-bold text-amber-400 tracking-wide uppercase shrink-0 text-[11px]">
+                TATA IPL LIVE:
               </span>
-              <span className="text-slate-300 text-xs truncate max-w-md hidden sm:inline">
+              <span className="text-slate-300 text-xs truncate min-w-0">
                 {room?.lastActionMessage || 'Franchises actively bidding • Auctioneer controlling gavel'}
               </span>
             </div>
-            <span className="font-display font-bold text-slate-400 uppercase text-[11px] shrink-0">
-              SET: {activePlayer.set} • {getRoleBadge(activePlayer.role)}
+            <span className="font-display font-bold text-slate-400 uppercase text-[10px] shrink-0 whitespace-nowrap">
+              {activePlayer.set} • {getRoleBadge(activePlayer.role)}
             </span>
           </div>
         </div>

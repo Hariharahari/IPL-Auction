@@ -1,11 +1,10 @@
 'use client';
 
 import React, { useState, useMemo } from 'react';
-import { Shield, Crown, Users, Sparkles, Gavel } from 'lucide-react';
+import { Shield, Crown, Users, Gavel } from 'lucide-react';
 import { useAuctionStore } from '@/store/auctionStore';
 import { FRANCHISES, FRANCHISE_LIST } from '@/data/franchises';
 import { FranchiseCode, RoomUser } from '@/types/auction';
-import { formatIndianCurrency } from '@/lib/utils';
 import { FranchiseLogo } from '@/components/common/FranchiseLogo';
 import { AudioEqualizer } from '@/components/common/AudioEqualizer';
 import { SquadDrawer } from './SquadDrawer';
@@ -27,8 +26,6 @@ export const FranchiseGridPanel: React.FC<FranchiseGridPanelProps> = ({
   const { room } = useAuctionStore();
   const [selectedFranchise, setSelectedFranchise] = useState<FranchiseCode | null>(null);
   const [hoveredCard, setHoveredCard] = useState<HoveredCardInfo | null>(null);
-
-  const highestBidderTeam = room?.highestBidderTeam;
 
   // Group all participants assigned to each franchise
   const participantsByTeam = useMemo(() => {
@@ -97,14 +94,13 @@ export const FranchiseGridPanel: React.FC<FranchiseGridPanelProps> = ({
           </span>
         </div>
 
-        {/* Clean 2x5 Grid of 10 Franchise Boxes Only (Zero participant list clutter) */}
-        <div className="flex-1 min-h-0 grid grid-cols-2 gap-2 auto-rows-fr overflow-y-auto pr-0.5">
+        {/* Minimalist 2x5 Grid: ONLY Logo + Team Name (+ Active Speaker Green Ring) */}
+        <div className="flex-1 min-h-0 grid grid-cols-2 gap-2.5 auto-rows-fr">
           {FRANCHISE_LIST.map((franchise) => {
             const team = room.teams[franchise.code];
             if (!team) return null;
 
             const isSpeaking = speakingFranchises.has(franchise.code);
-            const isHighest = highestBidderTeam === franchise.code;
 
             return (
               <button
@@ -133,11 +129,9 @@ export const FranchiseGridPanel: React.FC<FranchiseGridPanelProps> = ({
                   })
                 }
                 onBlur={() => setHoveredCard(null)}
-                className={`relative text-left rounded-xl border p-2.5 transition-all duration-200 flex flex-col justify-between overflow-hidden cursor-pointer group ${
+                className={`relative text-left rounded-xl border px-3 py-2 transition-all duration-200 flex items-center gap-3 overflow-hidden cursor-pointer group min-w-0 ${
                   isSpeaking
-                    ? 'bg-emerald-950/40 border-emerald-400 ring-2 ring-emerald-400 shadow-[0_0_16px_rgba(52,211,153,0.65)]'
-                    : isHighest
-                    ? 'bg-[#0C174A] border-amber-400 ring-1 ring-amber-400/70 shadow-[0_0_14px_rgba(250,204,21,0.3)]'
+                    ? 'bg-emerald-950/45 border-emerald-400 ring-2 ring-emerald-400 shadow-[0_0_16px_rgba(52,211,153,0.7)]'
                     : 'bg-[#050922]/90 border-white/10 hover:border-amber-400/50 hover:bg-[#0B1545]'
                 }`}
               >
@@ -147,63 +141,24 @@ export const FranchiseGridPanel: React.FC<FranchiseGridPanelProps> = ({
                   style={{ backgroundColor: isSpeaking ? '#34D399' : franchise.primaryColor }}
                 />
 
-                {/* Top Row: Logo + Team Code & Active Signal */}
-                <div className="pl-1.5 flex items-center justify-between gap-1.5 w-full">
-                  <div className="flex items-center gap-2 min-w-0">
-                    <div className="relative shrink-0">
-                      <FranchiseLogo code={franchise.code} size="sm" />
-                      {isSpeaking && (
-                        <span
-                          className="absolute -top-1 -right-1 flex h-2.5 w-2.5"
-                          title="Franchise participant speaking live"
-                        >
-                          <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75" />
-                          <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.9)] border border-slate-950" />
-                        </span>
-                      )}
-                    </div>
-                    <div className="min-w-0">
-                      <span className="font-display font-black text-xs sm:text-sm text-white group-hover:text-amber-300 transition block leading-none tracking-wide truncate">
-                        {franchise.shortName}
-                      </span>
-                      <span className="text-[10px] text-slate-400 font-sans truncate block leading-tight mt-0.5">
-                        {franchise.name}
-                      </span>
-                    </div>
-                  </div>
-
-                  {isSpeaking ? (
-                    <span className="shrink-0 bg-emerald-500/20 border border-emerald-400/60 px-1.5 py-0.5 rounded flex items-center gap-1">
-                      <AudioEqualizer />
+                {/* Team Logo */}
+                <div className="relative shrink-0 ml-1">
+                  <FranchiseLogo code={franchise.code} size="md" />
+                  {isSpeaking && (
+                    <span
+                      className="absolute -top-1 -right-1 flex h-2.5 w-2.5"
+                      title="Franchise participant speaking live"
+                    >
+                      <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75" />
+                      <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.9)] border border-slate-950" />
                     </span>
-                  ) : isHighest ? (
-                    <span className="shrink-0 bg-amber-400 text-slate-950 font-display font-black text-[9px] px-1.5 py-0.5 rounded uppercase tracking-tight flex items-center gap-0.5">
-                      <Sparkles className="w-2.5 h-2.5" />
-                      TOP
-                    </span>
-                  ) : null}
+                  )}
                 </div>
 
-                {/* Bottom Row: Remaining Purse & Squad Count */}
-                <div className="pl-1.5 flex items-end justify-between gap-1 pt-2 mt-1 border-t border-white/5 w-full">
-                  <div>
-                    <span className="text-[9px] uppercase tracking-wider text-slate-400 font-display block leading-none">
-                      Purse Left
-                    </span>
-                    <span className="font-display font-black text-sm text-emerald-400 tabular-nums leading-tight">
-                      {formatIndianCurrency(team.remainingPurse)}
-                    </span>
-                  </div>
-
-                  <div className="text-right">
-                    <span className="text-[9px] uppercase tracking-wider text-slate-400 font-display block leading-none">
-                      Squad
-                    </span>
-                    <span className="font-mono font-bold text-xs text-slate-200 tabular-nums leading-tight">
-                      {team.squad.length}/25
-                    </span>
-                  </div>
-                </div>
+                {/* Team Name Only */}
+                <span className="font-display font-black text-sm sm:text-base text-white group-hover:text-amber-300 transition tracking-wide leading-tight truncate min-w-0">
+                  {franchise.shortName}
+                </span>
               </button>
             );
           })}

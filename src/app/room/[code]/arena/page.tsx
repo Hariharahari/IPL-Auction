@@ -26,7 +26,6 @@ import {
 import { useAuctionStore, syncConductedSessionsLocalStorage } from '@/store/auctionStore';
 import { ArenaErrorBoundary } from '@/components/ArenaErrorBoundary';
 import { ArenaTour } from '@/components/ArenaTour';
-import { VideoCallStrip } from '@/components/arena/VideoCallStrip';
 import { HeroPlayerStage } from '@/components/arena/HeroPlayerStage';
 import { BattlefieldPanel } from '@/components/arena/BattlefieldPanel';
 import { FranchiseGridPanel } from '@/components/arena/FranchiseGridPanel';
@@ -684,14 +683,9 @@ export default function AuctionArenaPage() {
         </div>
       </header>
 
-      {/* 2. MAIN TWO-COLUMN ARENA (+ BATTLEFIELD CENTER) & VIDEO STRIP */}
-      <main className="flex-1 min-h-0 relative flex flex-col overflow-hidden px-2 sm:px-4 py-2 gap-2">
-        {/* Top Video Call Rail (Auctioneer + Connected Participants) */}
-        <div data-tour="video-strip" className="w-full shrink-0">
-          <VideoCallStrip />
-        </div>
-
-        {/* Main 2-Column Arena with Center Battlefield & Hand-Raise Queue */}
+      {/* 2. MAIN 3-COLUMN ARENA STAGE (100vh Viewport-Fit, No Top Participant Strip) */}
+      <main className="flex-1 min-h-0 relative flex flex-col overflow-hidden px-3 sm:px-5 py-2.5">
+        {/* Main Arena Grid: Left Player Stage | Center Battlefield & Hand Queue | Right 10 Franchises */}
         <div className="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-12 gap-3 overflow-y-auto lg:overflow-hidden">
           {/* LEFT COLUMN: Active Player on the Block */}
           <div data-tour="stage" className="lg:col-span-5 min-h-[340px] lg:min-h-0 lg:h-full flex flex-col overflow-hidden">
