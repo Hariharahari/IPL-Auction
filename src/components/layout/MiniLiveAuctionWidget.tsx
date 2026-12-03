@@ -82,6 +82,9 @@ export const MiniLiveAuctionWidget: React.FC = () => {
   const handleEndAuction = async (e?: React.MouseEvent) => {
     e?.preventDefault();
     e?.stopPropagation();
+    if (!confirm('Are you sure you want to conclude this live auction and lock all team squads?')) {
+      return;
+    }
     if (isEndingRef.current) return;
     isEndingRef.current = true;
     try {
@@ -90,7 +93,7 @@ export const MiniLiveAuctionWidget: React.FC = () => {
         if (code) localStorage.setItem('ipl_auction_ended', code);
       }
       setIsDismissed(true);
-      await endAuction();
+      await endAuction({ confirmed: true });
       await leaveAuction();
     } catch (e) {
       console.warn('Error ending auction:', e);

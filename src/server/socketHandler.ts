@@ -331,13 +331,22 @@ export function setupSocketHandler(io: SocketIOServer) {
       }
     );
 
-    // 5b. End Auction (Auctioneer explicitly concludes)
+    // 5b. End Auction (ONLY when Auctioneer explicitly confirms termination)
     socket.on(
       'auction:end',
       async (
-        data: { roomCode: string; requesterId: string },
+        data: { roomCode: string; requesterId: string; confirmed?: boolean },
         callback?: (res: { success: boolean; error?: string }) => void
       ) => {
+        if (data?.confirmed !== true) {
+          if (callback) {
+            callback({
+              success: false,
+              error: 'Explicit End Auction confirmation is required to conclude the room.',
+            });
+          }
+          return;
+        }
         const res = engine.endAuction(data.roomCode, data.requesterId);
         const room = engine.getRoomState(data.roomCode);
         if (room) {

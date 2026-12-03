@@ -75,6 +75,7 @@ interface AuctionStoreState {
 
   // Socket action triggers
   initSocket: (roomCode: string) => void;
+  resyncRoom: (roomCode: string) => Promise<void>;
   createRoom: (
     hostName: string,
     settings?: Partial<RoomSettings>
@@ -105,7 +106,7 @@ interface AuctionStoreState {
     mode?: 'RANDOM' | 'SEQUENTIAL';
     set?: string;
   }) => Promise<{ success: boolean; error?: string }>;
-  endAuction: () => Promise<{ success: boolean; error?: string }>;
+  endAuction: (options?: { confirmed?: boolean }) => Promise<{ success: boolean; error?: string }>;
   nominatePlayer: (playerId: string) => Promise<{ success: boolean; error?: string }>;
   nominateNext: (options?: {
     mode?: 'RANDOM' | 'SEQUENTIAL';
@@ -1149,7 +1150,74 @@ export const useAuctionStore = create<AuctionStoreState>((set, get) => {
       });
     },
 
-    endAuction: async () => {
+    resyncRoom: async (targetRoomCode: string) => {
+      const code = targetRoomCode.toUpperCase();
+      const socket = getSocket();
+      const storedSession = getStoredUser();
+      const userId = get().userId || storedSession.userId;
+      const userName = get().userName || storedSession.userName;
+
+      // 1. Fetch latest authoritative room state from server (never terminates/resets)
+      try {
+        const res = await fetch(`/api/room/${code}`, { cache: 'no-store' });
+        if (res.ok) {
+          const data = await res.json();
+          if (data?.room) {
+            const myUser = data.room.users?.[userId];
+            const isAuctioneer = !!userId && data.room.auctioneerId === userId;
+            const isHost = data.room.hostId === userId || !!myUser?.isHost;
+            let derivedRole: UserRole = get().role;
+            if (isAuctioneer) {
+              derivedRole = 'AUCTIONEER';
+            } else if (myUser) {
+              derivedRole =
+                myUser.role === 'AUCTIONEER'
+                  ? myUser.franchiseCode
+                    ? 'TEAM_MEMBER'
+                    : 'SPECTATOR'
+                  : myUser.role;
+            }
+            const derivedFranchise = myUser ? (myUser.franchiseCode ?? null) : get().franchiseCode;
+            const isMyHandRaised = myUser
+              ? !!myUser.handRaised ||
+                (!!derivedFranchise &&
+                  (data.room.handRaiseQueue?.some((q: any) => q.teamCode === derivedFranchise) ||
+                    data.room.battlefield?.contenders?.some((c: any) => c.teamCode === derivedFranchise)))
+              : false;
+
+            syncConductedSessionsLocalStorage(data.room);
+            set({
+              room: data.room,
+              hasHydratedRoom: true,
+              role: derivedRole,
+              franchiseCode: derivedFranchise,
+              teamRole: myUser ? myUser.teamRole : get().teamRole,
+              isHost: !!isHost,
+              isHandRaised: !!isMyHandRaised,
+            });
+          }
+        }
+      } catch {}
+
+      // 2. Re-attach Socket.io subscription cleanly if throttled/disconnected while in background
+      if (!socket.connected) {
+        socket.connect();
+      } else if (code && userId) {
+        socket.emit('room:subscribe', { roomCode: code, userId });
+        const storedPin =
+          typeof window !== 'undefined'
+            ? sessionStorage.getItem(`ipl_team_pin_${code}`) ||
+              localStorage.getItem(`ipl_team_pin_${code}`) ||
+              undefined
+            : undefined;
+        get().joinRoom(code, userName || storedSession.userName || 'Spectator', storedSession.userEmail, storedPin);
+      }
+    },
+
+    endAuction: async (options?: { confirmed?: boolean }) => {
+      if (options?.confirmed !== true) {
+        return { success: false, error: 'Explicit End Auction confirmation is required' };
+      }
       const socket = getSocket();
       const { roomCode, userId, room } = get();
       if (!roomCode) return { success: false, error: 'No active room' };
@@ -1217,6 +1285,7 @@ export const useAuctionStore = create<AuctionStoreState>((set, get) => {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
+            explicitConfirm: true,
             mode: isSolo ? 'SOLO' : 'MULTIPLAYER',
             hostEmail: user.userEmail || null,
             hostName: user.userName || 'Auctioneer',
@@ -1236,7 +1305,7 @@ export const useAuctionStore = create<AuctionStoreState>((set, get) => {
       return new Promise((resolve) => {
         socket.emit(
           'auction:end',
-          { roomCode, requesterId: userId },
+          { roomCode, requesterId: userId, confirmed: true },
           (res: { success: boolean; error?: string }) => resolve(res)
         );
       });

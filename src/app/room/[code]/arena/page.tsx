@@ -63,6 +63,7 @@ export default function AuctionArenaPage() {
     hasHydratedRoom,
     hasJoinedSocket,
     initSocket,
+    resyncRoom,
     claimRole,
     leaveAuction,
     endAuction,
@@ -85,6 +86,7 @@ export default function AuctionArenaPage() {
   const [hasPromptedModal, setHasPromptedModal] = useState(false);
   const [isMounted, setIsMounted] = useState(false);
   const [isConcluding, setIsConcluding] = useState(false);
+  const [isEndConfirmOpen, setIsEndConfirmOpen] = useState(false);
   const [isCompletionModalOpen, setIsCompletionModalOpen] = useState(false);
   const [isTourOpen, setIsTourOpen] = useState(false);
   const [sfxMuted, setSfxMutedState] = useState(false);
@@ -104,6 +106,7 @@ export default function AuctionArenaPage() {
       setIsAwardModalOpen(false);
       setIsCatalogOpen(false);
       setIsCustomOpen(false);
+      setIsEndConfirmOpen(false);
     }
   }, [isAuctioneer]);
 
@@ -262,8 +265,10 @@ export default function AuctionArenaPage() {
     e?.preventDefault();
     e?.stopPropagation();
 
+    if (!isAuctioneer) return;
     if (isEndingRef.current) return;
     isEndingRef.current = true;
+    setIsEndConfirmOpen(false);
     setIsConcluding(true);
 
     try {
@@ -282,11 +287,12 @@ export default function AuctionArenaPage() {
         syncConductedSessionsLocalStorage(room, true);
       }
 
-      // Strictly await the dedicated HTTP persistence endpoint
+      // Strictly await the dedicated HTTP persistence endpoint with explicit confirmation flag
       const res = await fetch(`/api/auctions/${roomCode}/complete`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
+          explicitConfirm: true,
           mode: isSolo ? 'SOLO' : 'MULTIPLAYER',
           hostEmail: user.userEmail || null,
           hostName: user.userName || userName || 'Auctioneer',
@@ -303,8 +309,8 @@ export default function AuctionArenaPage() {
         console.warn('[Complete] HTTP persistence endpoint returned non-200, continuing...');
       }
 
-      // Emit socket event for peers and show completion modal
-      await endAuction();
+      // Emit explicitly confirmed socket event for peers and show completion modal
+      await endAuction({ confirmed: true });
       setIsCompletionModalOpen(true);
     } catch (err) {
       console.error('Error concluding auction:', err);
@@ -359,6 +365,25 @@ export default function AuctionArenaPage() {
       initSocket(roomCode);
     }
   }, [roomCode, initSocket]);
+
+  // Decouple live auction from tab visibility / background idling:
+  // Never end or leave when hidden; cleanly re-sync state & socket when returning to visible tab.
+  useEffect(() => {
+    if (typeof document === 'undefined' || !roomCode) return;
+
+    const handleVisibilityOrOnline = () => {
+      if (document.visibilityState === 'visible') {
+        resyncRoom(roomCode);
+      }
+    };
+
+    document.addEventListener('visibilitychange', handleVisibilityOrOnline);
+    window.addEventListener('online', handleVisibilityOrOnline);
+    return () => {
+      document.removeEventListener('visibilitychange', handleVisibilityOrOnline);
+      window.removeEventListener('online', handleVisibilityOrOnline);
+    };
+  }, [roomCode, resyncRoom]);
 
   const livekitIdentityRef = React.useRef<string>('');
   const effectiveRole = isAuctioneer ? 'AUCTIONEER' : role;
@@ -658,11 +683,11 @@ export default function AuctionArenaPage() {
             <span className="hidden sm:inline">Leave</span>
           </button>
 
-          {/* Conclude Auction Button (Strictly Auctioneer only) */}
+          {/* Conclude Auction Button (Strictly Auctioneer only, opens confirmation modal) */}
           {isAuctioneer && (
             <button
               type="button"
-              onClick={(e) => handleConcludeAuction(e)}
+              onClick={() => setIsEndConfirmOpen(true)}
               disabled={isConcluding}
               className="flex items-center gap-1.5 px-3 py-1 rounded-lg bg-rose-950/90 hover:bg-rose-900 text-rose-300 border border-rose-700 transition cursor-pointer font-display font-black text-xs shadow disabled:opacity-50 uppercase tracking-wider"
               title="Conclude live auction and save final squads to PostgreSQL"
@@ -892,6 +917,49 @@ export default function AuctionArenaPage() {
           >
             ✕
           </button>
+        </div>
+      )}
+
+      {/* Explicit End Auction Confirmation Modal (Auctioneer must click & confirm) */}
+      {isAuctioneer && isEndConfirmOpen && (
+        <div className="fixed inset-0 z-[95] flex items-center justify-center p-4 bg-black/80 backdrop-blur-md animate-in fade-in">
+          <div className="w-full max-w-md bg-[#091136] border-2 border-rose-500/60 rounded-2xl p-6 shadow-2xl flex flex-col gap-4">
+            <div className="flex items-center gap-3">
+              <div className="w-11 h-11 rounded-xl bg-rose-500/20 border border-rose-500/50 flex items-center justify-center shrink-0">
+                <PowerOff className="w-5 h-5 text-rose-400" />
+              </div>
+              <div>
+                <h3 className="font-display font-black text-lg text-white uppercase tracking-wide">
+                  Confirm End Live Auction?
+                </h3>
+                <p className="text-xs text-slate-300 font-sans">
+                  This action is final for room <strong className="text-amber-300 font-mono">{roomCode}</strong>.
+                </p>
+              </div>
+            </div>
+
+            <p className="text-xs text-slate-300 bg-[#050922] border border-white/10 rounded-xl p-3 leading-relaxed font-sans">
+              Are you sure you want to conclude the live auction now? All remaining players in the pool will stop and all 10 franchise squads & purses will be permanently locked.
+            </p>
+
+            <div className="flex items-center justify-end gap-2.5 pt-1">
+              <button
+                type="button"
+                onClick={() => setIsEndConfirmOpen(false)}
+                className="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-display font-bold uppercase tracking-wider border border-white/10 transition cursor-pointer"
+              >
+                Cancel (Keep Live)
+              </button>
+              <button
+                type="button"
+                onClick={(e) => handleConcludeAuction(e)}
+                disabled={isConcluding}
+                className="ipl-slant px-5 py-2 bg-rose-600 hover:bg-rose-500 text-white text-xs font-display font-black uppercase tracking-wider shadow-lg shadow-rose-600/30 transition cursor-pointer disabled:opacity-50"
+              >
+                {isConcluding ? 'Concluding...' : 'Confirm End Auction'}
+              </button>
+            </div>
+          </div>
         </div>
       )}
 

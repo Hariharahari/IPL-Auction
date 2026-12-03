@@ -29,18 +29,24 @@ export async function GET(
     }
   }
 
-  // If not in PostgreSQL, restore from conductedStore backup
+  // If not in PostgreSQL, restore from conductedStore backup preserving exact live status/phase
   if (!room) {
     const session = getConductedSession(roomCode);
     if (session) {
       const created = engine.createRoom('system_host', session.hostName || 'IPL Auction System', 'system_sock', undefined, roomCode);
-      created.phase = 'COMPLETED';
+      const isTrulyCompleted = session.status === 'Completed' || session.phase === 'COMPLETED';
+      created.phase = isTrulyCompleted
+        ? 'COMPLETED'
+        : session.phase && session.phase !== 'COMPLETED'
+        ? (session.phase as any)
+        : 'IDLE';
       created.soldHistory = (session.soldPlayers || []).filter(
         (p: any) => !p.isRetained && p.set !== 'Retained' && !p.id?.startsWith('ret_')
       );
       created.unsoldHistory = session.unsoldPlayers || [];
       created.bidHistory = session.bidHistory || [];
-      created.lastActionMessage = session.lastActionMessage || 'Auction Concluded';
+      created.lastActionMessage =
+        session.lastActionMessage || (isTrulyCompleted ? 'Auction Concluded' : 'Live session restored');
       if (session.squads && Object.keys(session.squads).length > 0) {
         Object.keys(session.squads).forEach((tCode) => {
           const tc = tCode as keyof typeof created.teams;

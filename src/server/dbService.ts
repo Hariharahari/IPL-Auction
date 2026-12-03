@@ -756,11 +756,13 @@ export async function rehydrateRoomFromDb(roomCode: string): Promise<AuctionRoom
     };
   });
 
+  const isSessionCompleted = session.status === 'Completed' || session.phase === 'COMPLETED';
+
   return {
     code: session.roomCode,
     roomCode: session.roomCode,
     hostId: session.hostEmail || 'system_host',
-    auctioneerId: 'auctioneer',
+    auctioneerId: 'system_host',
     settings: {
       initialPurse: 13000,
       maxSquadSize: 25,
@@ -770,7 +772,11 @@ export async function rehydrateRoomFromDb(roomCode: string): Promise<AuctionRoom
       bidTimerSeconds: 15,
       biddingPermission: 'ANY_MEMBER',
     },
-    phase: 'COMPLETED',
+    phase: isSessionCompleted
+      ? 'COMPLETED'
+      : session.phase && session.phase !== 'COMPLETED'
+      ? (session.phase as any)
+      : 'IDLE',
     teams,
     users: {},
     currentBid: 0,
@@ -788,7 +794,9 @@ export async function rehydrateRoomFromDb(roomCode: string): Promise<AuctionRoom
     handRaiseCounter: 0,
     handRaiseQueue: [],
     battlefield: { isActive: false, contenders: [], eliminatedTeams: [] },
-    lastActionMessage: session.lastActionMessage || 'Concluded session restored from archive',
+    lastActionMessage:
+      session.lastActionMessage ||
+      (isSessionCompleted ? 'Concluded session restored from archive' : 'Live session restored'),
   };
 }
 

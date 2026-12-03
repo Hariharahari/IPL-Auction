@@ -71,6 +71,8 @@ const io = new SocketIOServer(httpServer, {
   transports: ['websocket', 'polling'],
   allowEIO3: true,
   path: '/socket.io',
+  pingTimeout: 120000, // 2m tolerance so backgrounded/throttled browser tabs stay connected
+  pingInterval: 25000,
 });
 
 setupSocketHandler(io);

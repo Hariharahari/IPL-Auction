@@ -22,6 +22,7 @@ export async function POST(
 
     const body = await req.json().catch(() => ({}));
     const {
+      explicitConfirm,
       mode,
       hostEmail: rawEmail,
       hostName = 'Auctioneer',
@@ -34,6 +35,13 @@ export async function POST(
       totalSpent,
       lastActionMessage,
     } = body;
+
+    if (explicitConfirm !== true) {
+      return NextResponse.json(
+        { success: false, error: 'Explicit Auctioneer confirmation is required to conclude an auction.' },
+        { status: 400 }
+      );
+    }
 
     const hostEmail = rawEmail?.trim().toLowerCase() || null;
     const isSuper = isSuperAdminEmail(hostEmail);

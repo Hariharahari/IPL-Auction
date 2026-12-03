@@ -478,22 +478,8 @@ export class AuctionEngine {
         if (user.socketId === socketId) {
           user.isOnline = false;
           this.notify(roomCode, 'user:left', { userId: user.id, userName: user.name });
-          if (user.id === room.auctioneerId) {
-            // Grace period (8s) so browser F5 refresh NEVER drops or steals the Auctioneer gavel
-            const timerKey = `${roomCode}:${user.id}`;
-            const existing = disconnectTimers.get(timerKey);
-            if (existing) clearTimeout(existing);
-            const t = setTimeout(() => {
-              disconnectTimers.delete(timerKey);
-              const latestRoom = rooms.get(roomCode);
-              const latestUser = latestRoom?.users[user.id];
-              if (latestRoom && latestUser && !latestUser.isOnline && latestRoom.auctioneerId === user.id) {
-                this.handleAuctioneerDeparture(latestRoom, user.id);
-                persistRoomState(latestRoom).catch(console.warn);
-              }
-            }, 8000);
-            disconnectTimers.set(timerKey, t);
-          }
+          // Decoupled from tab visibility / background throttling / brief network drops:
+          // Never auto-end the auction or transfer auctioneerId on socket disconnect.
           persistRoomState(room).catch(console.warn);
         }
       });

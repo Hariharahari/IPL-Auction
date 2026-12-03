@@ -198,6 +198,7 @@ export const AuctioneerDeck: React.FC = () => {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
+            explicitConfirm: true,
             mode: isSolo ? 'SOLO' : 'MULTIPLAYER',
             hostEmail: user.userEmail || null,
             hostName: user.userName || 'Auctioneer',
@@ -211,7 +212,7 @@ export const AuctioneerDeck: React.FC = () => {
         }).catch(console.warn);
       }
 
-      await endAuction();
+      await endAuction({ confirmed: true });
       setIsEndAuctionModalOpen(false);
     } finally {
       setIsEnding(false);
