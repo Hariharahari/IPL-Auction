@@ -48,6 +48,7 @@ export interface Player {
   set: PlayerSet;
   setNo?: number;
   setCode?: string;
+  cappedStatus?: string;
   status: PlayerStatus;
   soldTo?: FranchiseCode | null;
   soldAmount?: number | null;

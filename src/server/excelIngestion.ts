@@ -2,7 +2,7 @@ import * as XLSX from 'xlsx';
 import { FranchiseCode, PlayerRole, PlayerSet } from '@/types/auction';
 import { IPL_2027_MINI_AUCTION_PURSE_DEFAULTS } from './rules';
 import { FRANCHISE_LIST } from '@/data/franchises';
-import { resolveSetMetadata } from '@/lib/setUtils';
+import { inferSetNoFromCode, normalizeSetCode, resolveSetMetadata } from '@/lib/setUtils';
 
 export interface ParsedTeamPurse {
   team: FranchiseCode;
@@ -30,6 +30,7 @@ export interface ParsedAuctionPoolPlayer {
   set: PlayerSet;
   setNo: number;
   setCode: string;
+  cappedStatus?: string;
   previousTeam?: FranchiseCode | null;
   imageUrl?: string;
 }
@@ -55,9 +56,9 @@ function normalizeFranchise(val: unknown): FranchiseCode | null {
 function normalizeRole(val: unknown): PlayerRole {
   if (!val) return 'BAT';
   const str = String(val).trim().toUpperCase();
-  if (str.includes('BOWL')) return 'BOWL';
+  if (str.includes('BOWL') || str.includes('PACE') || str.includes('SPIN') || str.includes('FAST')) return 'BOWL';
   if (str.includes('ALL') || str === 'AR') return 'AR';
-  if (str.includes('KEEP') || str === 'WK') return 'WK';
+  if (str.includes('KEEP') || str.includes('WK')) return 'WK';
   return 'BAT';
 }
 
@@ -81,44 +82,87 @@ function normalizePrice(val: unknown, defaultVal = 0): number {
  */
 export function parseAuctionPoolRows(rows: Record<string, unknown>[]): ParsedAuctionPoolPlayer[] {
   const result: ParsedAuctionPoolPlayer[] = [];
+  const normKey = (k: string) => k.toLowerCase().replace(/[^a-z0-9]/g, '');
 
   rows.forEach((row) => {
     const keys = Object.keys(row);
+    const findExact = (variants: string[]) => {
+      for (const v of variants) {
+        const match = keys.find((k) => normKey(k) === normKey(v));
+        if (match !== undefined && row[match] !== undefined && String(row[match]).trim() !== '') {
+          return row[match];
+        }
+      }
+      return undefined;
+    };
     const findKey = (sub: string) =>
       keys.find((k) => k.toLowerCase().replace(/[^a-z]/g, '').includes(sub));
 
-    const nameKey = findKey('name') || findKey('player');
-    const roleKey = findKey('role');
-    const countryKey = findKey('country') || findKey('nation');
-    const overseasKey = findKey('overseas') || findKey('isoverseas');
-    const priceKey = findKey('baseprice') || findKey('price') || findKey('base');
-    const setNoKey = keys.find((k) => {
-      const n = k.toLowerCase().replace(/[^a-z]/g, '');
-      return n === 'setno' || n === 'setnumber' || n === 'setnum' || n === 'setid';
+    const firstName = String(findExact(['First Name', 'FirstName']) || '').trim();
+    const surname = String(findExact(['Surname', 'Last Name', 'LastName']) || '').trim();
+    const explicitName = findExact(['Name', 'Player', 'Player Name', 'PlayerName']);
+    const fallbackNameKey = keys.find((k) => {
+      const nk = normKey(k);
+      return nk !== 'firstname' && nk !== 'surname' && nk !== 'lastname' && (nk.includes('name') || nk.includes('player'));
     });
-    const setCodeKey = keys.find((k) => {
-      const n = k.toLowerCase().replace(/[^a-z]/g, '');
-      return n === 'setcode' || n === 'set';
-    });
-    const setKey = setCodeKey || findKey('set') || findKey('category');
-    const prevKey = findKey('prev') || findKey('team');
-    const imgKey = findKey('image') || findKey('photo') || findKey('url');
-
-    const name = nameKey ? String(row[nameKey] || '').trim() : '';
+    const name = String(
+      explicitName || `${firstName} ${surname}`.trim() || (fallbackNameKey ? row[fallbackNameKey] : '') || ''
+    ).trim();
     if (!name) return;
 
-    const role = normalizeRole(roleKey ? row[roleKey] : 'BAT');
-    const country = countryKey ? String(row[countryKey] || '').trim() : 'India';
-    const isOverseas = overseasKey
-      ? normalizeBoolean(row[overseasKey])
+    const rawRole = findExact(['Role', 'Specialism', 'Specialization', 'Player Role']) ?? row[findKey('role') || ''];
+    const role = normalizeRole(rawRole);
+
+    const rawCountry = findExact(['Country', 'Nationality']) ?? row[findKey('country') || findKey('nation') || ''];
+    const country = String(rawCountry || 'India').trim();
+
+    const rawOverseas = findExact(['IsOverseas', 'Is Overseas', 'Overseas', 'Foreign']);
+    const isOverseas = rawOverseas !== undefined
+      ? normalizeBoolean(rawOverseas)
       : country.toLowerCase() !== 'india';
 
-    const basePrice = priceKey ? normalizePrice(row[priceKey], 20) : 20;
-    const rawSet = setKey ? String(row[setKey] || '').trim() || 'BA1' : 'BA1';
-    const rawSetNo = setNoKey ? row[setNoKey] : undefined;
-    const resolvedSet = resolveSetMetadata(rawSet, rawSetNo);
-    const previousTeam = prevKey ? normalizeFranchise(row[prevKey]) : null;
-    const imageUrl = imgKey ? String(row[imgKey] || '').trim() : undefined;
+    const cappedStatus = String(
+      findExact(['CappedStatus', 'Capped Status', 'Capped_Status', 'C/U/A', 'CUA']) ||
+        (isOverseas ? 'Capped' : 'Uncapped')
+    ).trim();
+
+    const rawPrice = findExact([
+      'BasePrice',
+      'Base Price',
+      'Base_Price',
+      'Reserve Price Rs Lakh',
+      'ReservePriceRsLakh',
+      'Reserve Price',
+      'Price',
+    ]) ?? row[findKey('baseprice') || findKey('price') || findKey('base') || ''];
+    let basePrice = rawPrice !== undefined ? normalizePrice(rawPrice, 30) : 30;
+    if (basePrice > 0 && basePrice < 15) {
+      basePrice = Math.round(basePrice * 100);
+    }
+
+    const rawSetNo = findExact(['SetNo', 'Set No', 'Set No.', 'Set_No', 'SetNumber', 'Set Number', 'SetId']);
+    const rawSetVal = findExact([
+      'SetCode',
+      'Set Code',
+      'Set_Code',
+      '2027 Set',
+      'Set',
+      'Pool',
+      'Category',
+      'Player Set',
+    ]);
+    const trimmedSet = rawSetVal !== undefined ? String(rawSetVal).trim() : '';
+    const resolvedSet = resolveSetMetadata(trimmedSet || undefined, rawSetNo);
+    const setCode = trimmedSet ? normalizeSetCode(trimmedSet) : resolvedSet.setCode;
+    const setNo =
+      rawSetNo !== undefined && rawSetNo !== null && String(rawSetNo).trim() !== ''
+        ? resolvedSet.setNo
+        : inferSetNoFromCode(setCode, resolvedSet.setNo);
+
+    const rawPrev = findExact(['PreviousTeam', 'Previous Team', 'Prev Team', 'RTM Team']) ?? row[findKey('prev') || findKey('team') || ''];
+    const previousTeam = rawPrev ? normalizeFranchise(rawPrev) : null;
+    const rawImg = findExact(['ImageUrl', 'Image', 'Photo', 'Avatar']) ?? row[findKey('image') || findKey('photo') || findKey('url') || ''];
+    const imageUrl = rawImg ? String(rawImg || '').trim() : undefined;
 
     result.push({
       name,
@@ -126,9 +170,10 @@ export function parseAuctionPoolRows(rows: Record<string, unknown>[]): ParsedAuc
       country,
       isOverseas,
       basePrice,
-      set: resolvedSet.setCode as PlayerSet,
-      setNo: resolvedSet.setNo,
-      setCode: resolvedSet.setCode,
+      set: setCode as PlayerSet,
+      setNo,
+      setCode,
+      cappedStatus,
       previousTeam,
       imageUrl: imageUrl || undefined,
     });

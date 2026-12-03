@@ -447,8 +447,8 @@ export const HeroPlayerStage: React.FC<HeroPlayerStageProps> = ({
             TATA IPL 2027 • STRICT SET-BY-SET ARENA
           </span>
           <h2 className="font-display font-black text-2xl sm:text-3xl text-white tracking-tight uppercase drop-shadow">
-            {auctionPhase === 'PRE_START' && activeSet
-              ? `UP FIRST: SET ${activeSet.setNo} (${activeSet.setCode})`
+            {auctionPhase === 'PRE_START'
+              ? 'TATA IPL 2027 AUCTION READY'
               : auctionPhase === 'SET_COMPLETE' && activeSet
               ? `SET ${activeSet.setNo} (${activeSet.setCode}) COMPLETE`
               : auctionPhase === 'AUCTION_COMPLETE'
@@ -459,7 +459,7 @@ export const HeroPlayerStage: React.FC<HeroPlayerStageProps> = ({
           </h2>
           <p className="text-xs text-slate-300 max-w-md mt-1 leading-relaxed font-sans">
             {auctionPhase === 'PRE_START' && activeSet
-              ? `${formatSetLabel(activeSet.setCode)} • ${playersInActiveSet.length} players queued in Set ${activeSet.setNo}. Players unlock randomly within each set.`
+              ? `Set ${activeSet.setNo} (${activeSet.setCode}) • ${playersInActiveSet.length} players ready. Click Start Auction to begin Set ${activeSet.setNo}.`
               : auctionPhase === 'SET_COMPLETE' && activeSet && nextSet
               ? `${soldInActiveSet} sold, ${unsoldInActiveSet} unsold in ${activeSet.setCode}. Up next: Set ${nextSet.setNo} (${nextSet.setCode} — ${formatSetLabel(nextSet.setCode)}).`
               : auctionPhase === 'AUCTION_COMPLETE'
@@ -514,8 +514,8 @@ export const HeroPlayerStage: React.FC<HeroPlayerStageProps> = ({
                       {isDrawing
                         ? 'STARTING SET 1...'
                         : activeSet
-                        ? `Start Auction (Set ${activeSet.setNo}: ${activeSet.setCode})`
-                        : 'Start Auction'}
+                        ? `START AUCTION — SET ${activeSet.setNo} (${activeSet.setCode})`
+                        : 'START AUCTION'}
                     </span>
                   </button>
                 ) : auctionPhase === 'SET_COMPLETE' && nextSet ? (
@@ -528,7 +528,7 @@ export const HeroPlayerStage: React.FC<HeroPlayerStageProps> = ({
                     <span>
                       {isDrawing
                         ? `OPENING SET ${nextSet.setNo}...`
-                        : `Start Next Set → Set ${nextSet.setNo} (${nextSet.setCode})`}
+                        : `START NEXT SET → SET ${nextSet.setNo} (${nextSet.setCode})`}
                     </span>
                   </button>
                 ) : auctionPhase === 'AUCTION_COMPLETE' ? (
@@ -553,8 +553,8 @@ export const HeroPlayerStage: React.FC<HeroPlayerStageProps> = ({
                       {isDrawing
                         ? 'DRAWING FROM SET...'
                         : activeSet
-                        ? `Draw Next Player (${activeSet.setCode})`
-                        : 'Draw Next Player'}
+                        ? `DRAW NEXT PLAYER (${activeSet.setCode})`
+                        : 'DRAW NEXT PLAYER'}
                     </span>
                   </button>
                 )}
@@ -587,7 +587,7 @@ export const HeroPlayerStage: React.FC<HeroPlayerStageProps> = ({
                 <span className="w-2.5 h-2.5 rounded-full bg-amber-400 animate-ping shrink-0" />
                 <span className="font-display font-bold uppercase tracking-wide text-amber-300">
                   {auctionPhase === 'PRE_START' && activeSet
-                    ? `WAITING FOR AUCTIONEER TO START THE AUCTION — UP FIRST: SET ${activeSet.setNo} (${activeSet.setCode})`
+                    ? `WAITING FOR AUCTIONEER TO START AUCTION (SET ${activeSet.setNo}: ${activeSet.setCode})`
                     : auctionPhase === 'SET_COMPLETE' && activeSet && nextSet
                     ? `SET ${activeSet.setNo} (${activeSet.setCode}) COMPLETE — WAITING FOR AUCTIONEER TO START SET ${nextSet.setNo} (${nextSet.setCode})`
                     : auctionPhase === 'AUCTION_COMPLETE'

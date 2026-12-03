@@ -151,29 +151,51 @@ export async function persistRoomState(room: AuctionRoomState): Promise<void> {
       totalSpentLakhs: dbTotalSpentLakhs,
     };
 
-    // 1. Upsert Room record
-    const dbRoom = await client.room.upsert({
-      where: { code: roomCode },
-      update: {
-        hostId: room.hostId,
-        auctioneerId: room.auctioneerId,
-        status,
-        auctionPhase: isCompletedDb ? 'AUCTION_COMPLETE' : room.auctionPhase || 'PRE_START',
-        currentSetIndex: room.currentSetIndex || 0,
-        configJson: JSON.stringify(mergedConfig),
-        liveStateJson: JSON.stringify(mergedLiveState),
-      },
-      create: {
-        code: roomCode,
-        hostId: room.hostId,
-        auctioneerId: room.auctioneerId,
-        status,
-        auctionPhase: isCompletedDb ? 'AUCTION_COMPLETE' : room.auctionPhase || 'PRE_START',
-        currentSetIndex: room.currentSetIndex || 0,
-        configJson: JSON.stringify(mergedConfig),
-        liveStateJson: JSON.stringify(mergedLiveState),
-      },
-    });
+    // 1. Upsert Room record (fallback without new columns if PostgreSQL schema hasn't been pushed yet)
+    let dbRoom;
+    try {
+      dbRoom = await client.room.upsert({
+        where: { code: roomCode },
+        update: {
+          hostId: room.hostId,
+          auctioneerId: room.auctioneerId,
+          status,
+          auctionPhase: isCompletedDb ? 'AUCTION_COMPLETE' : room.auctionPhase || 'PRE_START',
+          currentSetIndex: room.currentSetIndex || 0,
+          configJson: JSON.stringify(mergedConfig),
+          liveStateJson: JSON.stringify(mergedLiveState),
+        },
+        create: {
+          code: roomCode,
+          hostId: room.hostId,
+          auctioneerId: room.auctioneerId,
+          status,
+          auctionPhase: isCompletedDb ? 'AUCTION_COMPLETE' : room.auctionPhase || 'PRE_START',
+          currentSetIndex: room.currentSetIndex || 0,
+          configJson: JSON.stringify(mergedConfig),
+          liveStateJson: JSON.stringify(mergedLiveState),
+        },
+      });
+    } catch {
+      dbRoom = await client.room.upsert({
+        where: { code: roomCode },
+        update: {
+          hostId: room.hostId,
+          auctioneerId: room.auctioneerId,
+          status,
+          configJson: JSON.stringify(mergedConfig),
+          liveStateJson: JSON.stringify(mergedLiveState),
+        },
+        create: {
+          code: roomCode,
+          hostId: room.hostId,
+          auctioneerId: room.auctioneerId,
+          status,
+          configJson: JSON.stringify(mergedConfig),
+          liveStateJson: JSON.stringify(mergedLiveState),
+        },
+      });
+    }
 
     // 2. Upsert FranchiseTeam rows
     const teamPromises = Object.values(room.teams).map((team) =>
@@ -314,27 +336,37 @@ export async function persistAuctionPool(
     }
 
     if (players.length > 0) {
-      await client.auctionPoolPlayer.createMany({
-        data: players.map((p, idx) => {
-          const resolved = resolveSetMetadata(p.setCode || p.set, p.setNo, idx + 1);
-          return {
-            roomId: dbRoom.id,
-            name: p.name,
-            role: p.role,
-            country: p.country,
-            isOverseas: p.isOverseas,
-            basePrice: p.basePrice,
-            set: p.set || resolved.setCode,
-            setNo: resolved.setNo,
-            setCode: resolved.setCode,
-            previousTeam: p.previousTeam || null,
-            imageUrl: p.imageUrl || null,
-            status: p.status === 'SOLD' ? 'SOLD' : 'PENDING',
-            nominationOrder: idx + 1,
-          };
-        }),
-        skipDuplicates: true,
+      const mappedWithSetCols = players.map((p, idx) => {
+        const resolved = resolveSetMetadata(p.setCode || p.set, p.setNo, idx + 1);
+        return {
+          roomId: dbRoom.id,
+          name: p.name,
+          role: p.role,
+          country: p.country,
+          isOverseas: p.isOverseas,
+          basePrice: p.basePrice,
+          set: resolved.setCode,
+          setNo: resolved.setNo,
+          setCode: resolved.setCode,
+          previousTeam: p.previousTeam || null,
+          imageUrl: p.imageUrl || null,
+          status: p.status === 'SOLD' ? ('SOLD' as const) : ('PENDING' as const),
+          nominationOrder: idx + 1,
+        };
       });
+
+      try {
+        await client.auctionPoolPlayer.createMany({
+          data: mappedWithSetCols,
+          skipDuplicates: true,
+        });
+      } catch {
+        // Fallback when PostgreSQL schema hasn't run prisma db push for setNo/setCode columns yet
+        await client.auctionPoolPlayer.createMany({
+          data: mappedWithSetCols.map(({ setNo: _sn, setCode: _sc, ...rest }) => rest),
+          skipDuplicates: true,
+        });
+      }
     }
   }, undefined);
 }

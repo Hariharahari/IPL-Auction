@@ -2540,22 +2540,23 @@ export class AuctionEngine {
     }
 
     this.syncSetMetadata(room);
-    if (room.phase === 'LOBBY') {
+    if (room.phase === 'LOBBY' || room.auctionPhase === 'PRE_START') {
       room.auctionPhase = 'PRE_START';
       room.currentSetIndex = 0;
     }
 
+    const code = roomCode.toUpperCase();
     room.lastActionMessage = `Player pool updated: ${formattedPlayers.length} players loaded (${mode.toLowerCase()} mode).`;
-    persistAuctionPool(roomCode, formattedPlayers, mode).catch(console.warn);
+    persistAuctionPool(code, formattedPlayers, mode).catch(console.warn);
     persistRoomState(room).catch(console.warn);
 
-    this.notify(roomCode, 'players:uploaded', {
+    this.notify(code, 'players:uploaded', {
       count: formattedPlayers.length,
       mode,
       allPlayers: room.allPlayers,
       message: room.lastActionMessage,
     });
-    this.notify(roomCode, 'state:sync', room);
+    this.notify(code, 'state:sync', room);
 
     return { success: true, count: formattedPlayers.length };
   }

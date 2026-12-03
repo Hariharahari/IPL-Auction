@@ -1,7 +1,7 @@
 import { AuctionSetInfo, Player } from '@/types/auction';
 
 /**
- * Canonical 39-Set IPL Auction Sequence (Set 1: BA1 through Set 39: UAL9)
+ * Canonical 39-Set IPL 2027 Auction Sequence (Set 1: BA1 through Set 39: UAL9)
  */
 export const SET_SEQUENCE: AuctionSetInfo[] = [
   { setNo: 1, setCode: 'BA1', label: 'Capped Batters 1' },
@@ -14,39 +14,42 @@ export const SET_SEQUENCE: AuctionSetInfo[] = [
   { setNo: 8, setCode: 'UWK1', label: 'Uncapped Wicketkeepers 1' },
   { setNo: 9, setCode: 'UFA1', label: 'Uncapped Fast Bowlers 1' },
   { setNo: 10, setCode: 'USP1', label: 'Uncapped Spinners 1' },
-  { setNo: 11, setCode: 'BA2', label: 'Capped Batters 2' },
-  { setNo: 12, setCode: 'AL2', label: 'Capped All-Rounders 2' },
-  { setNo: 13, setCode: 'WK2', label: 'Capped Wicketkeepers 2' },
-  { setNo: 14, setCode: 'FA2', label: 'Capped Fast Bowlers 2' },
-  { setNo: 15, setCode: 'SP2', label: 'Capped Spinners 2' },
-  { setNo: 16, setCode: 'UBA2', label: 'Uncapped Batters 2' },
-  { setNo: 17, setCode: 'UAL2', label: 'Uncapped All-Rounders 2' },
-  { setNo: 18, setCode: 'UWK2', label: 'Uncapped Wicketkeepers 2' },
-  { setNo: 19, setCode: 'UFA2', label: 'Uncapped Fast Bowlers 2' },
-  { setNo: 20, setCode: 'USP2', label: 'Uncapped Spinners 2' },
-  { setNo: 21, setCode: 'BA3', label: 'Capped Batters 3' },
-  { setNo: 22, setCode: 'AL3', label: 'Capped All-Rounders 3' },
-  { setNo: 23, setCode: 'FA3', label: 'Capped Fast Bowlers 3' },
-  { setNo: 24, setCode: 'SP3', label: 'Capped Spinners 3' },
-  { setNo: 25, setCode: 'UBA3', label: 'Uncapped Batters 3' },
-  { setNo: 26, setCode: 'UAL3', label: 'Uncapped All-Rounders 3' },
-  { setNo: 27, setCode: 'UWK3', label: 'Uncapped Wicketkeepers 3' },
-  { setNo: 28, setCode: 'UFA3', label: 'Uncapped Fast Bowlers 3' },
-  { setNo: 29, setCode: 'BA4', label: 'Capped Batters 4' },
-  { setNo: 30, setCode: 'FA4', label: 'Capped Fast Bowlers 4' },
-  { setNo: 31, setCode: 'UBA4', label: 'Uncapped Batters 4' },
-  { setNo: 32, setCode: 'UAL4', label: 'Uncapped All-Rounders 4' },
-  { setNo: 33, setCode: 'UFA4', label: 'Uncapped Fast Bowlers 4' },
-  { setNo: 34, setCode: 'FA5', label: 'Capped Fast Bowlers 5' },
-  { setNo: 35, setCode: 'UBA5', label: 'Uncapped Batters 5' },
-  { setNo: 36, setCode: 'UAL5', label: 'Uncapped All-Rounders 5' },
-  { setNo: 37, setCode: 'UFA5', label: 'Uncapped Fast Bowlers 5' },
-  { setNo: 38, setCode: 'UAL6', label: 'Uncapped All-Rounders 6' },
+  { setNo: 11, setCode: 'AL2', label: 'Capped All-Rounders 2' },
+  { setNo: 12, setCode: 'FA2', label: 'Capped Fast Bowlers 2' },
+  { setNo: 13, setCode: 'UBA2', label: 'Uncapped Batters 2' },
+  { setNo: 14, setCode: 'UAL2', label: 'Uncapped All-Rounders 2' },
+  { setNo: 15, setCode: 'UWK2', label: 'Uncapped Wicketkeepers 2' },
+  { setNo: 16, setCode: 'UFA2', label: 'Uncapped Fast Bowlers 2' },
+  { setNo: 17, setCode: 'USP2', label: 'Uncapped Spinners 2' },
+  { setNo: 18, setCode: 'AL3', label: 'Capped All-Rounders 3' },
+  { setNo: 19, setCode: 'FA3', label: 'Capped Fast Bowlers 3' },
+  { setNo: 20, setCode: 'UBA3', label: 'Uncapped Batters 3' },
+  { setNo: 21, setCode: 'UAL3', label: 'Uncapped All-Rounders 3' },
+  { setNo: 22, setCode: 'UWK3', label: 'Uncapped Wicketkeepers 3' },
+  { setNo: 23, setCode: 'UFA3', label: 'Uncapped Fast Bowlers 3' },
+  { setNo: 24, setCode: 'USP3', label: 'Uncapped Spinners 3' },
+  { setNo: 25, setCode: 'AL4', label: 'Capped All-Rounders 4' },
+  { setNo: 26, setCode: 'FA4', label: 'Capped Fast Bowlers 4' },
+  { setNo: 27, setCode: 'UBA4', label: 'Uncapped Batters 4' },
+  { setNo: 28, setCode: 'UAL4', label: 'Uncapped All-Rounders 4' },
+  { setNo: 29, setCode: 'UFA4', label: 'Uncapped Fast Bowlers 4' },
+  { setNo: 30, setCode: 'FA5', label: 'Capped Fast Bowlers 5' },
+  { setNo: 31, setCode: 'UBA5', label: 'Uncapped Batters 5' },
+  { setNo: 32, setCode: 'UAL5', label: 'Uncapped All-Rounders 5' },
+  { setNo: 33, setCode: 'UFA5', label: 'Uncapped Fast Bowlers 5' },
+  { setNo: 34, setCode: 'UBA6', label: 'Uncapped Batters 6' },
+  { setNo: 35, setCode: 'UAL6', label: 'Uncapped All-Rounders 6' },
+  { setNo: 36, setCode: 'UFA6', label: 'Uncapped Fast Bowlers 6' },
+  { setNo: 37, setCode: 'UAL7', label: 'Uncapped All-Rounders 7' },
+  { setNo: 38, setCode: 'UAL8', label: 'Uncapped All-Rounders 8' },
   { setNo: 39, setCode: 'UAL9', label: 'Uncapped All-Rounders 9' },
 ];
 
 const CANONICAL_SET_MAP = new Map<string, AuctionSetInfo>(
   SET_SEQUENCE.map((s) => [s.setCode, s])
+);
+const CANONICAL_SET_BY_NO = new Map<number, AuctionSetInfo>(
+  SET_SEQUENCE.map((s) => [s.setNo, s])
 );
 
 const LEGACY_POOL_ORDER: Record<string, number> = {
@@ -141,6 +144,30 @@ export function formatSetLabel(setCode: string): string {
 }
 
 /**
+ * Infers deterministic numeric SetNo from a SetCode string.
+ */
+export function inferSetNoFromCode(rawCode: unknown, fallbackSetNo = 1): number {
+  const code = normalizeSetCode(rawCode);
+  const canonical = CANONICAL_SET_MAP.get(code);
+  if (canonical) return canonical.setNo;
+
+  const numberedMatch = code.match(/^(U?)(BA|AL|WK|FA|SP)(\d+)$/);
+  if (numberedMatch) {
+    const isUncapped = numberedMatch[1] === 'U';
+    const catWeights: Record<string, number> = { BA: 1, AL: 2, WK: 3, FA: 4, SP: 5 };
+    const round = parseInt(numberedMatch[3], 10);
+    return (round - 1) * 10 + (isUncapped ? 5 : 0) + (catWeights[numberedMatch[2]] || 1);
+  }
+
+  const alphaKey = code.replace(/[^A-Z]/g, '');
+  if (LEGACY_POOL_ORDER[alphaKey]) {
+    return LEGACY_POOL_ORDER[alphaKey];
+  }
+
+  return fallbackSetNo > 0 ? fallbackSetNo : 1;
+}
+
+/**
  * Computes deterministic setNo and normalized setCode for a pool player.
  */
 export function resolveSetMetadata(
@@ -148,12 +175,16 @@ export function resolveSetMetadata(
   rawSetNo?: unknown,
   fallbackSetNo?: number
 ): { setNo: number; setCode: string; label: string } {
-  const setCode = normalizeSetCode(rawSet || 'Accelerated');
+  const trimmedRawSet = rawSet !== undefined && rawSet !== null ? String(rawSet).trim() : '';
 
   // 1. Explicit SetNo column if valid integer
   if (rawSetNo !== undefined && rawSetNo !== null && String(rawSetNo).trim() !== '') {
     const parsedNo = parseInt(String(rawSetNo).replace(/[^0-9]/g, ''), 10);
     if (!isNaN(parsedNo) && parsedNo > 0) {
+      const codeFromNo = CANONICAL_SET_BY_NO.get(parsedNo)?.setCode;
+      const setCode = trimmedRawSet
+        ? normalizeSetCode(trimmedRawSet)
+        : codeFromNo || `SET${parsedNo}`;
       return {
         setNo: parsedNo,
         setCode,
@@ -162,9 +193,11 @@ export function resolveSetMetadata(
     }
   }
 
+  const setCode = normalizeSetCode(trimmedRawSet || 'BA1');
+
   // 2. Embedded "Set 3: ..." number if present in rawSet
-  if (rawSet) {
-    const embedded = String(rawSet).trim().match(/^(?:SET\s*)?(\d+)\s*[:\-–.]/i);
+  if (trimmedRawSet) {
+    const embedded = trimmedRawSet.match(/^(?:SET\s*)?(\d+)\s*[:\-–.]/i);
     if (embedded && embedded[1]) {
       const n = parseInt(embedded[1], 10);
       if (!isNaN(n) && n > 0) {
@@ -183,32 +216,10 @@ export function resolveSetMetadata(
     return canonical;
   }
 
-  // 4. Custom UAL/UFA/etc numbered IPL code not in canonical 39 list (place deterministically by round/index)
-  const numberedMatch = setCode.match(/^(U?)(BA|AL|WK|FA|SP)(\d+)$/);
-  if (numberedMatch) {
-    const isUncapped = numberedMatch[1] === 'U';
-    const catWeights: Record<string, number> = { BA: 1, AL: 2, WK: 3, FA: 4, SP: 5 };
-    const round = parseInt(numberedMatch[3], 10);
-    const derivedNo = (round - 1) * 10 + (isUncapped ? 5 : 0) + (catWeights[numberedMatch[2]] || 1);
-    return {
-      setNo: derivedNo,
-      setCode,
-      label: formatSetLabel(setCode),
-    };
-  }
-
-  // 5. Legacy named set fallback (Marquee, Batters, etc.)
-  const alphaKey = setCode.replace(/[^A-Z]/g, '');
-  if (LEGACY_POOL_ORDER[alphaKey]) {
-    return {
-      setNo: LEGACY_POOL_ORDER[alphaKey],
-      setCode,
-      label: formatSetLabel(setCode),
-    };
-  }
-
+  // 4. Custom UAL/UFA/BA numbered code or legacy named set
+  const inferred = inferSetNoFromCode(setCode, fallbackSetNo ?? 1);
   return {
-    setNo: fallbackSetNo && fallbackSetNo > 0 ? fallbackSetNo : 1,
+    setNo: inferred,
     setCode,
     label: formatSetLabel(setCode),
   };

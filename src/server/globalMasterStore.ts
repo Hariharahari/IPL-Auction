@@ -26,6 +26,7 @@ export interface GlobalAuctionPoolPlayer {
   set: string;
   setNo?: number;
   setCode?: string;
+  cappedStatus?: string;
   previousTeam?: FranchiseCode | null;
   imageUrl?: string;
 }

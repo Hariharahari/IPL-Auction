@@ -17,7 +17,7 @@ import { useAuctionStore } from '@/store/auctionStore';
 import { FranchiseCode, Player, PlayerRole } from '@/types/auction';
 import { FRANCHISE_LIST } from '@/data/franchises';
 import { formatIndianCurrency, getStoredUser } from '@/lib/utils';
-import { resolveSetMetadata } from '@/lib/setUtils';
+import { getOrderedSetsForPool, inferSetNoFromCode, normalizeSetCode, resolveSetMetadata } from '@/lib/setUtils';
 
 export type UploadTarget = 'RETAINED_SQUADS' | 'AUCTION_POOL';
 
@@ -59,7 +59,9 @@ export const PlayerPoolUploader: React.FC<PlayerPoolUploaderProps> = ({
   >([]);
 
   const [fileName, setFileName] = useState<string | null>(null);
-  const [uploadMode, setUploadMode] = useState<'APPEND' | 'REPLACE'>('APPEND');
+  const [uploadMode, setUploadMode] = useState<'APPEND' | 'REPLACE'>(
+    initialTarget === 'AUCTION_POOL' ? 'REPLACE' : 'APPEND'
+  );
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
   const [isProcessing, setIsProcessing] = useState(false);
@@ -69,14 +71,14 @@ export const PlayerPoolUploader: React.FC<PlayerPoolUploaderProps> = ({
     const str = String(val || '').trim().toUpperCase();
     if (str.includes('WK') || str.includes('KEEP') || str.includes('WICKET')) return 'WK';
     if (str.includes('ALL') || str === 'AR') return 'AR';
-    if (str.includes('BOWL')) return 'BOWL';
+    if (str.includes('BOWL') || str.includes('PACE') || str.includes('SPIN') || str.includes('FAST')) return 'BOWL';
     return 'BAT';
   };
 
-  // Normalize Price to Lakhs
+  // Normalize Retained/Purse Price to Lakhs
   const normalizePrice = (val: unknown, defaultVal = 0): number => {
     if (typeof val === 'number') {
-      if (val > 0 && val <= 30) return Math.round(val * 100); // e.g. 18.0 -> 1800L
+      if (val > 0 && val <= 25) return Math.round(val * 100); // e.g. 18.0 Cr -> 1800L
       return Math.round(val);
     }
     const cleanStr = String(val || '')
@@ -84,7 +86,25 @@ export const PlayerPoolUploader: React.FC<PlayerPoolUploaderProps> = ({
       .trim();
     const num = parseFloat(cleanStr);
     if (isNaN(num)) return defaultVal;
-    if (String(val).toLowerCase().includes('cr') || (num > 0 && num <= 30)) {
+    if (String(val).toLowerCase().includes('cr') || (num > 0 && num <= 25)) {
+      return Math.round(num * 100);
+    }
+    return Math.round(num);
+  };
+
+  // Normalize Auction Pool BasePrice to Lakhs (30 -> 30L, 200 -> 200L; only < 15 or 'Cr' is treated as Crores)
+  const normalizeBasePrice = (val: unknown, defaultVal = 30): number => {
+    if (typeof val === 'number') {
+      if (isNaN(val) || val <= 0) return defaultVal;
+      if (val < 15) return Math.round(val * 100);
+      return Math.round(val);
+    }
+    const rawStr = String(val || '').trim();
+    if (!rawStr) return defaultVal;
+    const cleanStr = rawStr.replace(/[₹,cr,lakh,lakhs,l\s]/gi, '').trim();
+    const num = parseFloat(cleanStr);
+    if (isNaN(num) || num <= 0) return defaultVal;
+    if (rawStr.toLowerCase().includes('cr') || num < 15) {
       return Math.round(num * 100);
     }
     return Math.round(num);
@@ -151,12 +171,23 @@ export const PlayerPoolUploader: React.FC<PlayerPoolUploaderProps> = ({
         }
 
         const keysOfRow = (row: Record<string, unknown>) => Object.keys(row);
+        const normHeader = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, '');
         const findVal = (row: Record<string, unknown>, variants: string[]) => {
           const keys = keysOfRow(row);
-          const foundKey = keys.find((k) =>
-            variants.some((v) => k.trim().toLowerCase() === v.toLowerCase())
-          );
-          return foundKey ? row[foundKey] : undefined;
+          for (const v of variants) {
+            const exact = keys.find((k) => k.trim().toLowerCase() === v.toLowerCase());
+            if (exact !== undefined && row[exact] !== undefined && String(row[exact]).trim() !== '') {
+              return row[exact];
+            }
+          }
+          for (const v of variants) {
+            const nv = normHeader(v);
+            const fuzzy = keys.find((k) => normHeader(k) === nv);
+            if (fuzzy !== undefined && row[fuzzy] !== undefined && String(row[fuzzy]).trim() !== '') {
+              return row[fuzzy];
+            }
+          }
+          return undefined;
         };
 
         if (activeTarget === 'RETAINED_SQUADS') {
@@ -216,23 +247,60 @@ export const PlayerPoolUploader: React.FC<PlayerPoolUploaderProps> = ({
           const validPool: Array<Omit<Player, 'id' | 'status'>> = [];
 
           for (const row of rows) {
-            const name = String(findVal(row, ['Name', 'Player', 'Player Name', 'PlayerName']) || '').trim();
+            const firstName = String(findVal(row, ['First Name', 'FirstName']) || '').trim();
+            const surname = String(findVal(row, ['Surname', 'Last Name', 'LastName']) || '').trim();
+            const name = String(
+              findVal(row, ['Name', 'Player', 'Player Name', 'PlayerName']) ||
+                `${firstName} ${surname}`.trim()
+            ).trim();
             if (!name) continue;
 
             const country = String(findVal(row, ['Country', 'Nationality']) || 'India').trim();
-            const role = normalizeRole(findVal(row, ['Role', 'Specialization', 'Player Role']));
-            const isOverseas = normalizeOverseas(findVal(row, ['IsOverseas', 'Overseas', 'Foreign']), country);
-            const basePrice = normalizePrice(findVal(row, ['BasePrice', 'Base Price', 'Base_Price', 'Price']), 100);
-            const rawSet = String(
-              findVal(row, ['SetCode', 'Set Code', 'Set_Code', 'Set', 'Pool', 'Category', 'Player Set']) || 'BA1'
+            const role = normalizeRole(findVal(row, ['Role', 'Specialism', 'Specialization', 'Player Role']));
+            const isOverseas = normalizeOverseas(
+              findVal(row, ['IsOverseas', 'Is Overseas', 'Overseas', 'Foreign']),
+              country
+            );
+            const cappedStatus = String(
+              findVal(row, ['CappedStatus', 'Capped Status', 'Capped_Status', 'C/U/A', 'CUA']) ||
+                (isOverseas ? 'Capped' : 'Uncapped')
             ).trim();
-            const rawSetNo = findVal(row, ['SetNo', 'Set No', 'Set_No', 'SetNumber', 'Set Number', 'Set #']);
-            const resolvedSet = resolveSetMetadata(rawSet, rawSetNo);
+            const basePrice = normalizeBasePrice(
+              findVal(row, [
+                'BasePrice',
+                'Base Price',
+                'Base_Price',
+                'Reserve Price Rs Lakh',
+                'ReservePriceRsLakh',
+                'Reserve Price',
+                'Price',
+              ]),
+              30
+            );
+            const rawSetVal = findVal(row, [
+              'SetCode',
+              'Set Code',
+              'Set_Code',
+              '2027 Set',
+              'Set',
+              'Pool',
+              'Category',
+              'Player Set',
+            ]);
+            const rawSetNo = findVal(row, ['SetNo', 'Set No', 'Set No.', 'Set_No', 'SetNumber', 'Set Number', 'Set #', 'SetId']);
+            const normalizedRawSet = rawSetVal !== undefined ? String(rawSetVal).trim().toUpperCase() : '';
+            const resolvedSet = resolveSetMetadata(normalizedRawSet || undefined, rawSetNo);
+            const finalSetCode = normalizedRawSet ? normalizeSetCode(normalizedRawSet) : resolvedSet.setCode;
+            const finalSetNo =
+              rawSetNo !== undefined && rawSetNo !== null && String(rawSetNo).trim() !== ''
+                ? resolvedSet.setNo
+                : inferSetNoFromCode(finalSetCode, resolvedSet.setNo);
+
             const prevTeamRaw = findVal(row, ['PreviousTeam', 'Previous Team', 'Prev Team', 'RTM Team']);
             const prevTeam = prevTeamRaw ? normalizeFranchise(prevTeamRaw) : null;
             const imageUrl = String(findVal(row, ['ImageUrl', 'Image', 'Photo', 'Avatar']) || '').trim() || undefined;
             const statsSummary = String(
-              findVal(row, ['StatsSummary', 'Stats', 'Summary', 'Record']) || `${role} • ${country}`
+              findVal(row, ['StatsSummary', 'Stats', 'Summary', 'Record']) || `${role} • ${country} • ${cappedStatus}`
             ).trim();
 
             validPool.push({
@@ -241,9 +309,10 @@ export const PlayerPoolUploader: React.FC<PlayerPoolUploaderProps> = ({
               country,
               isOverseas,
               basePrice,
-              set: resolvedSet.setCode,
-              setNo: resolvedSet.setNo,
-              setCode: resolvedSet.setCode,
+              set: finalSetCode,
+              setNo: finalSetNo,
+              setCode: finalSetCode,
+              cappedStatus,
               previousTeam: prevTeam || null,
               statsSummary,
               isCustom: true,
@@ -422,6 +491,7 @@ export const PlayerPoolUploader: React.FC<PlayerPoolUploaderProps> = ({
           type="button"
           onClick={() => {
             setActiveTarget('AUCTION_POOL');
+            setUploadMode('REPLACE');
             setParsedPoolPlayers([]);
             setParsedRetainedPlayers([]);
             setFileName(null);
@@ -546,7 +616,13 @@ export const PlayerPoolUploader: React.FC<PlayerPoolUploaderProps> = ({
           <div className="flex items-center justify-between text-slate-300 font-bold">
             <span className="flex items-center gap-1.5">
               <Sparkles className="w-3.5 h-3.5 text-amber-400" />
-              Parsed {parsedCount} {activeTarget === 'RETAINED_SQUADS' ? 'Current Squad Players' : 'Auction Pool Players'}:
+              Parsed {parsedCount} {activeTarget === 'RETAINED_SQUADS' ? 'Current Squad Players' : 'Auction Pool Players'}
+              {activeTarget === 'AUCTION_POOL' && parsedPoolPlayers.length > 0 && (() => {
+                const detectedSets = getOrderedSetsForPool(parsedPoolPlayers as Player[]);
+                return detectedSets.length > 0
+                  ? ` (${detectedSets.length} Sets: ${detectedSets[0].setCode} → ${detectedSets[detectedSets.length - 1].setCode})`
+                  : '';
+              })()}
             </span>
             <span className="text-[11px] text-emerald-400 font-semibold">Ready to upload</span>
           </div>

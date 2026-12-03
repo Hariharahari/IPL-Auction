@@ -407,8 +407,8 @@ export const BottomControlDock: React.FC<BottomControlDockProps> = ({
                         {isDrawing
                           ? 'Starting...'
                           : activeSet
-                          ? `Start Auction (Set ${activeSet.setNo}: ${activeSet.setCode})`
-                          : 'Start Auction'}
+                          ? `START AUCTION — SET ${activeSet.setNo} (${activeSet.setCode})`
+                          : 'START AUCTION'}
                       </span>
                     </button>
                   ) : auctionPhase === 'SET_COMPLETE' && nextSet ? (
@@ -428,7 +428,7 @@ export const BottomControlDock: React.FC<BottomControlDockProps> = ({
                       <span>
                         {isDrawing
                           ? `Opening Set ${nextSet.setNo}...`
-                          : `Start Next Set → Set ${nextSet.setNo} (${nextSet.setCode})`}
+                          : `START NEXT SET → SET ${nextSet.setNo} (${nextSet.setCode})`}
                       </span>
                     </button>
                   ) : auctionPhase === 'AUCTION_COMPLETE' ? (
@@ -460,8 +460,8 @@ export const BottomControlDock: React.FC<BottomControlDockProps> = ({
                         {isDrawing
                           ? 'Drawing...'
                           : activeSet
-                          ? `🎲 Draw Next (${activeSet.setCode})`
-                          : '🎲 Draw Next Player'}
+                          ? `DRAW NEXT PLAYER (${activeSet.setCode})`
+                          : 'DRAW NEXT PLAYER'}
                       </span>
                     </button>
                   )}
@@ -537,8 +537,10 @@ export const BottomControlDock: React.FC<BottomControlDockProps> = ({
                 )}
               </button>
             ) : (
-              <div className="px-4 py-2 rounded-xl bg-[#050922] border border-white/10 text-xs text-slate-400 uppercase tracking-wider">
-                Spectator Mode • Watching Live Stage
+              <div className="px-4 py-2 rounded-xl bg-[#050922] border border-white/10 text-xs text-slate-300 uppercase tracking-wider">
+                {room?.auctionPhase === 'PRE_START'
+                  ? 'Waiting for Auctioneer to Start Auction'
+                  : 'Spectator Mode • Watching Live Stage'}
               </div>
             )}
           </div>
