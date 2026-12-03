@@ -22,6 +22,18 @@ export type PlayerSet =
   | 'Accelerated'
   | (string & {});
 
+export type SetAuctionPhase =
+  | 'PRE_START'
+  | 'IN_SET'
+  | 'SET_COMPLETE'
+  | 'AUCTION_COMPLETE';
+
+export interface AuctionSetInfo {
+  setNo: number;
+  setCode: string;
+  label: string;
+}
+
 export type PlayerStatus = 'UPCOMING' | 'NOMINATED' | 'SOLD' | 'UNSOLD' | 'SKIPPED';
 
 export interface Player {
@@ -34,6 +46,8 @@ export interface Player {
   previousTeam: FranchiseCode | null;
   statsSummary: string;
   set: PlayerSet;
+  setNo?: number;
+  setCode?: string;
   status: PlayerStatus;
   soldTo?: FranchiseCode | null;
   soldAmount?: number | null;
@@ -176,6 +190,9 @@ export interface AuctionRoomState {
   remainingTimeOnPause?: number;
   rtmState: RTMSituation | null;
   lastActionMessage?: string;
+  auctionPhase: SetAuctionPhase;
+  currentSetIndex: number;
+  orderedSets?: AuctionSetInfo[];
   handRaiseCounter: number;
   handRaiseQueue: HandRaiseEntry[];
   battlefield: BattlefieldState;

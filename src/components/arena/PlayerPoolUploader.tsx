@@ -17,6 +17,7 @@ import { useAuctionStore } from '@/store/auctionStore';
 import { FranchiseCode, Player, PlayerRole } from '@/types/auction';
 import { FRANCHISE_LIST } from '@/data/franchises';
 import { formatIndianCurrency, getStoredUser } from '@/lib/utils';
+import { resolveSetMetadata } from '@/lib/setUtils';
 
 export type UploadTarget = 'RETAINED_SQUADS' | 'AUCTION_POOL';
 
@@ -222,7 +223,11 @@ export const PlayerPoolUploader: React.FC<PlayerPoolUploaderProps> = ({
             const role = normalizeRole(findVal(row, ['Role', 'Specialization', 'Player Role']));
             const isOverseas = normalizeOverseas(findVal(row, ['IsOverseas', 'Overseas', 'Foreign']), country);
             const basePrice = normalizePrice(findVal(row, ['BasePrice', 'Base Price', 'Base_Price', 'Price']), 100);
-            const set = String(findVal(row, ['Set', 'Pool', 'Category', 'Player Set']) || 'Accelerated').trim();
+            const rawSet = String(
+              findVal(row, ['SetCode', 'Set Code', 'Set_Code', 'Set', 'Pool', 'Category', 'Player Set']) || 'BA1'
+            ).trim();
+            const rawSetNo = findVal(row, ['SetNo', 'Set No', 'Set_No', 'SetNumber', 'Set Number', 'Set #']);
+            const resolvedSet = resolveSetMetadata(rawSet, rawSetNo);
             const prevTeamRaw = findVal(row, ['PreviousTeam', 'Previous Team', 'Prev Team', 'RTM Team']);
             const prevTeam = prevTeamRaw ? normalizeFranchise(prevTeamRaw) : null;
             const imageUrl = String(findVal(row, ['ImageUrl', 'Image', 'Photo', 'Avatar']) || '').trim() || undefined;
@@ -236,7 +241,9 @@ export const PlayerPoolUploader: React.FC<PlayerPoolUploaderProps> = ({
               country,
               isOverseas,
               basePrice,
-              set,
+              set: resolvedSet.setCode,
+              setNo: resolvedSet.setNo,
+              setCode: resolvedSet.setCode,
               previousTeam: prevTeam || null,
               statsSummary,
               isCustom: true,
@@ -576,7 +583,9 @@ export const PlayerPoolUploader: React.FC<PlayerPoolUploaderProps> = ({
                       <span className="text-slate-400">({p.country})</span>
                     </div>
                     <div className="flex items-center gap-2 shrink-0">
-                      <span className="text-slate-400">{p.set}</span>
+                      <span className="text-slate-400 font-mono text-[10px]">
+                        Set {p.setNo}: {p.setCode || p.set}
+                      </span>
                       <span className="text-emerald-400 font-bold">₹{p.basePrice}L</span>
                     </div>
                   </div>

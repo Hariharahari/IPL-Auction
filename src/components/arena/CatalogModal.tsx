@@ -1,10 +1,10 @@
 'use client';
 
 import React, { useState } from 'react';
-import { Layers, Search, Dice5, X } from 'lucide-react';
+import { Layers, Search, Dice5, X, Lock } from 'lucide-react';
 import { useAuctionStore } from '@/store/auctionStore';
-import { Player, PlayerRole, PlayerSet, PlayerStatus } from '@/types/auction';
 import { formatIndianCurrency } from '@/lib/utils';
+import { getOrderedSetsForPool, normalizeSetCode } from '@/lib/setUtils';
 
 interface CatalogModalProps {
   isOpen: boolean;
@@ -15,7 +15,7 @@ export const CatalogModal: React.FC<CatalogModalProps> = ({ isOpen, onClose }) =
   const { room, nominatePlayer, nominateNext } = useAuctionStore();
 
   const [searchQuery, setSearchQuery] = useState('');
-  const [selectedSet, setSelectedSet] = useState<string>('ALL');
+  const [selectedSet, setSelectedSet] = useState<string>('ACTIVE');
   const [selectedRole, setSelectedRole] = useState<string>('ALL');
   const [selectedStatus, setSelectedStatus] = useState<string>('UPCOMING');
 
@@ -23,22 +23,28 @@ export const CatalogModal: React.FC<CatalogModalProps> = ({ isOpen, onClose }) =
 
   const allPlayers = room?.allPlayers || [];
   const activePlayer = room?.activePlayer;
-
-  const sets: PlayerSet[] = [
-    'Marquee',
-    'Batters',
-    'All-Rounders',
-    'Wicketkeepers',
-    'Fast Bowlers',
-    'Spinners',
-    'Accelerated',
-  ];
+  const orderedSets =
+    room?.orderedSets && room.orderedSets.length > 0
+      ? room.orderedSets
+      : getOrderedSetsForPool(allPlayers);
+  const currentSetIndex = Math.max(
+    0,
+    Math.min(room?.currentSetIndex ?? 0, Math.max(0, orderedSets.length - 1))
+  );
+  const activeSet = orderedSets[currentSetIndex] || null;
+  const auctionPhase = room?.auctionPhase || (activePlayer ? 'IN_SET' : 'PRE_START');
 
   const filteredPlayers = allPlayers.filter((p) => {
+    const pCode = normalizeSetCode(p.setCode || p.set);
     const matchesSearch =
       p.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
       p.country.toLowerCase().includes(searchQuery.toLowerCase());
-    const matchesSet = selectedSet === 'ALL' || p.set === selectedSet;
+    const matchesSet =
+      selectedSet === 'ALL'
+        ? true
+        : selectedSet === 'ACTIVE'
+        ? !activeSet || pCode === activeSet.setCode
+        : pCode === selectedSet;
     const matchesRole = selectedRole === 'ALL' || p.role === selectedRole;
     const matchesStatus = selectedStatus === 'ALL' || p.status === selectedStatus;
     return matchesSearch && matchesSet && matchesRole && matchesStatus;
@@ -52,9 +58,13 @@ export const CatalogModal: React.FC<CatalogModalProps> = ({ isOpen, onClose }) =
           <div>
             <h2 className="text-lg font-black text-white flex items-center gap-2">
               <Layers className="w-5 h-5 text-amber-400" />
-              Player Nomination Catalog
+              Set-by-Set Player Pool Catalog
             </h2>
-            <p className="text-xs text-slate-400">Select any player to bring them to the live auction block.</p>
+            <p className="text-xs text-slate-400">
+              {activeSet
+                ? `Active Set: Set ${activeSet.setNo} (${activeSet.setCode} — ${activeSet.label}). Strict set order enforced.`
+                : 'Strict set order enforced. Players unlock sequentially by set.'}
+            </p>
           </div>
           <button
             onClick={onClose}
@@ -82,9 +92,16 @@ export const CatalogModal: React.FC<CatalogModalProps> = ({ isOpen, onClose }) =
             onChange={(e) => setSelectedSet(e.target.value)}
             className="bg-slate-950 border border-slate-800 rounded-lg px-2.5 py-1.5 text-xs text-slate-200"
           >
-            <option value="ALL">All Sets</option>
-            {sets.map((s) => (
-              <option key={s} value={s}>{s}</option>
+            {activeSet && (
+              <option value="ACTIVE">
+                Active Set: Set {activeSet.setNo} ({activeSet.setCode})
+              </option>
+            )}
+            <option value="ALL">All Sets (Read-Only Future Sets)</option>
+            {orderedSets.map((s) => (
+              <option key={s.setCode} value={s.setCode}>
+                Set {s.setNo}: {s.setCode}
+              </option>
             ))}
           </select>
 
@@ -119,14 +136,19 @@ export const CatalogModal: React.FC<CatalogModalProps> = ({ isOpen, onClose }) =
               Showing <strong className="text-white">{filteredPlayers.length}</strong> players
             </span>
             <button
+              disabled={auctionPhase !== 'IN_SET'}
               onClick={async () => {
-                await nominateNext({ mode: 'RANDOM', set: selectedSet === 'ALL' ? undefined : selectedSet });
+                await nominateNext({ mode: 'RANDOM' });
                 onClose();
               }}
-              className="bg-amber-500 hover:bg-amber-400 text-slate-950 font-black text-xs px-3 py-1.5 rounded-lg flex items-center gap-1.5 transition cursor-pointer"
+              className="bg-amber-500 hover:bg-amber-400 disabled:opacity-40 disabled:cursor-not-allowed text-slate-950 font-black text-xs px-3 py-1.5 rounded-lg flex items-center gap-1.5 transition cursor-pointer"
             >
               <Dice5 className="w-3.5 h-3.5" />
-              <span>🎲 Draw Random from {selectedSet === 'ALL' ? 'Current Pool' : selectedSet}</span>
+              <span>
+                {activeSet
+                  ? `🎲 Draw Random in Set ${activeSet.setNo} (${activeSet.setCode})`
+                  : '🎲 Draw Random in Active Set'}
+              </span>
             </button>
           </div>
 
@@ -137,6 +159,9 @@ export const CatalogModal: React.FC<CatalogModalProps> = ({ isOpen, onClose }) =
           ) : (
             filteredPlayers.map((player) => {
               const isNominated = activePlayer?.id === player.id;
+              const playerCode = normalizeSetCode(player.setCode || player.set);
+              const isInActiveSet =
+                auctionPhase === 'IN_SET' && (!activeSet || playerCode === activeSet.setCode);
 
               return (
                 <div
@@ -194,16 +219,25 @@ export const CatalogModal: React.FC<CatalogModalProps> = ({ isOpen, onClose }) =
                       <span className="text-emerald-400 text-xs font-bold">
                         Sold ({player.soldTo})
                       </span>
-                    ) : (
+                    ) : player.status === 'UNSOLD' ? (
+                      <span className="text-rose-400 text-xs font-bold">
+                        Unsold
+                      </span>
+                    ) : isInActiveSet ? (
                       <button
                         onClick={async () => {
                           await nominatePlayer(player.id);
                           onClose();
                         }}
-                        className="bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-xs px-3 py-1.5 rounded-lg transition"
+                        className="bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-xs px-3 py-1.5 rounded-lg transition cursor-pointer"
                       >
                         Nominate
                       </button>
+                    ) : (
+                      <span className="inline-flex items-center gap-1 text-slate-500 text-[11px] font-bold bg-slate-800/80 px-2.5 py-1 rounded-lg border border-slate-700/60">
+                        <Lock className="w-3 h-3" />
+                        <span>{playerCode}</span>
+                      </span>
                     )}
                   </div>
                 </div>

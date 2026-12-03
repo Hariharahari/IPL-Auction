@@ -4,6 +4,7 @@ import * as XLSX from 'xlsx';
 import { FranchiseCode, Player, PlayerRole } from '@/types/auction';
 import { FRANCHISE_LIST } from '@/data/franchises';
 import { IPL_2027_MINI_AUCTION_PURSE_DEFAULTS } from './rules';
+import { ensurePlayerSetMetadata, resolveSetMetadata } from '@/lib/setUtils';
 
 export interface GlobalRetainedPlayer {
   name: string;
@@ -23,6 +24,8 @@ export interface GlobalAuctionPoolPlayer {
   isOverseas: boolean;
   basePrice: number; // in Lakhs
   set: string;
+  setNo?: number;
+  setCode?: string;
   previousTeam?: FranchiseCode | null;
   imageUrl?: string;
 }
@@ -123,13 +126,16 @@ export function getGlobalMasterData(): GlobalMasterData {
     const wb = XLSX.read(csvContent, { type: 'string' });
     const rows = XLSX.utils.sheet_to_json<any>(wb.Sheets[wb.SheetNames[0]]);
     rows.forEach((r) => {
+      const resolvedSet = resolveSetMetadata(r.SetCode || r.Set || 'BA1', r.SetNo || r.setNo);
       pool.push({
         name: String(r.Name || '').trim(),
         role: (r.Role || 'BAT') as PlayerRole,
         country: String(r.Country || 'India').trim(),
         isOverseas: String(r.IsOverseas).toLowerCase() === 'yes' || String(r.IsOverseas) === 'true',
         basePrice: Number(r.BasePrice) || 20,
-        set: String(r.Set || 'Accelerated').trim(),
+        set: resolvedSet.setCode,
+        setNo: resolvedSet.setNo,
+        setCode: resolvedSet.setCode,
         previousTeam: r.PreviousTeam || null,
         imageUrl: r.ImageUrl || undefined,
       });
@@ -188,14 +194,15 @@ export function updateGlobalAuctionPool(
   mode: 'APPEND' | 'REPLACE' = 'REPLACE'
 ): GlobalMasterData {
   const current = getGlobalMasterData();
+  const normalizedPlayers = players.map((p, idx) => ensurePlayerSetMetadata(p, idx + 1));
 
   let updatedPool: GlobalAuctionPoolPlayer[] = [];
   if (mode === 'APPEND') {
     const existingNames = new Set(current.auctionPool.map((p) => p.name.trim().toLowerCase()));
-    const newItems = players.filter((p) => !existingNames.has(p.name.trim().toLowerCase()));
+    const newItems = normalizedPlayers.filter((p) => !existingNames.has(p.name.trim().toLowerCase()));
     updatedPool = [...current.auctionPool, ...newItems];
   } else {
-    updatedPool = players;
+    updatedPool = normalizedPlayers;
   }
 
   const data: GlobalMasterData = {
@@ -222,10 +229,11 @@ function writeRetainedCsv(players: GlobalRetainedPlayer[]) {
 }
 
 function writePoolCsv(players: GlobalAuctionPoolPlayer[]) {
-  const header = 'Name,Role,Country,IsOverseas,BasePrice,Set,PreviousTeam';
-  const rows = players.map(
-    (p) => `${p.name},${p.role},${p.country},${p.isOverseas ? 'Yes' : 'No'},${p.basePrice},${p.set},${p.previousTeam || ''}`
-  );
+  const header = 'Name,Role,Country,IsOverseas,BasePrice,SetNo,SetCode,Set,PreviousTeam';
+  const rows = players.map((p) => {
+    const resolved = resolveSetMetadata(p.setCode || p.set, p.setNo);
+    return `${p.name},${p.role},${p.country},${p.isOverseas ? 'Yes' : 'No'},${p.basePrice},${resolved.setNo},${resolved.setCode},${resolved.setCode},${p.previousTeam || ''}`;
+  });
   const csv = [header, ...rows].join('\n');
   fs.writeFileSync(path.join(process.cwd(), 'public/ipl_2027_auction_pool.csv'), csv, 'utf8');
 }

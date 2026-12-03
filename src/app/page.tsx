@@ -270,12 +270,8 @@ export default function HomePage() {
           }),
         }).catch(console.warn);
 
-        // Auto-start live auction immediately with random draw
-        await startAuction({
-          autoNominate: true,
-          mode: 'RANDOM',
-          set: 'Marquee',
-        });
+        // Enter Live Arena in PRE_START (Set 1 ready to start)
+        await useAuctionStore.getState().enterArena();
         router.push(`/room/${res.roomCode}/arena`);
       } else {
         setErrorMsg(res.error || 'Failed to initialize solo test room');

@@ -20,12 +20,15 @@ import {
   RotateCcw,
   Swords,
   Users,
+  ArrowRight,
+  CheckCircle2,
 } from 'lucide-react';
 import { useAuctionStore } from '@/store/auctionStore';
 import { FRANCHISE_LIST, FRANCHISES } from '@/data/franchises';
 import { FranchiseCode } from '@/types/auction';
 import { formatIndianCurrency } from '@/lib/utils';
 import { getNextBidAmount, validateBid } from '@/server/rules';
+import { getOrderedSetsForPool } from '@/lib/setUtils';
 import {
   startWebcamStream,
   startVirtualCamStream,
@@ -43,6 +46,7 @@ interface BottomControlDockProps {
   onOpenAwardModal: () => void;
   onOpenCatalog: () => void;
   onOpenCustomPlayer: () => void;
+  onConcludeAuction?: () => void;
 }
 
 export const BottomControlDock: React.FC<BottomControlDockProps> = ({
@@ -55,6 +59,7 @@ export const BottomControlDock: React.FC<BottomControlDockProps> = ({
   onOpenAwardModal,
   onOpenCatalog,
   onOpenCustomPlayer,
+  onConcludeAuction,
 }) => {
   const {
     room,
@@ -73,6 +78,8 @@ export const BottomControlDock: React.FC<BottomControlDockProps> = ({
     toggleHandRaise,
     battlefieldDropOut,
     resetBid,
+    startAuction,
+    startNextSet,
     nominateNext,
     skipPlayer,
     hammerUnsold,
@@ -363,36 +370,118 @@ export const BottomControlDock: React.FC<BottomControlDockProps> = ({
               </div>
             </div>
           ) : (
-            /* Idle Stage Auctioneer Actions */
-            <div className="flex items-center gap-2">
-              <button
-                onClick={async () => {
-                  setIsDrawing(true);
-                  try {
-                    await nominateNext({ mode: 'RANDOM' });
-                  } finally {
-                    setIsDrawing(false);
-                  }
-                }}
-                disabled={isDrawing || room?.phase === 'COMPLETED'}
-                className="ipl-slant ipl-gold-gradient hover:brightness-110 text-slate-950 font-black text-xs sm:text-sm py-2.5 px-6 flex items-center gap-2 shadow-lg shadow-amber-500/25 transition transform hover:scale-105 cursor-pointer uppercase tracking-wider"
-              >
-                <Dice5 className="w-4 h-4" />
-                <span>{isDrawing ? 'Nomination Active...' : '🎲 Nominate Next Player'}</span>
-              </button>
+            /* Idle Stage Three-Stage Set Controls */
+            (() => {
+              const orderedSets =
+                room?.orderedSets && room.orderedSets.length > 0
+                  ? room.orderedSets
+                  : getOrderedSetsForPool(room?.allPlayers || []);
+              const setIdx = Math.max(
+                0,
+                Math.min(room?.currentSetIndex ?? 0, Math.max(0, orderedSets.length - 1))
+              );
+              const activeSet = orderedSets[setIdx] || null;
+              const nextSet = setIdx + 1 < orderedSets.length ? orderedSets[setIdx + 1] : null;
+              const auctionPhase =
+                room?.phase === 'COMPLETED'
+                  ? 'AUCTION_COMPLETE'
+                  : room?.auctionPhase || 'PRE_START';
 
-              <button
-                onClick={() => togglePauseAuction()}
-                className={`text-xs font-bold py-2.5 px-3 rounded-xl flex items-center gap-1.5 transition cursor-pointer border uppercase tracking-wider ${
-                  room?.isAuctionPaused
-                    ? 'ipl-gold-gradient text-slate-950 border-amber-400 animate-pulse font-black'
-                    : 'bg-[#070D26] text-slate-300 border-white/15 hover:bg-[#0E1A4A]'
-                }`}
-              >
-                {room?.isAuctionPaused ? <Play className="w-4 h-4 fill-current" /> : <Pause className="w-4 h-4" />}
-                <span className="hidden sm:inline">{room?.isAuctionPaused ? 'Resume' : 'Pause'}</span>
-              </button>
-            </div>
+              return (
+                <div className="flex items-center gap-2">
+                  {auctionPhase === 'PRE_START' ? (
+                    <button
+                      onClick={async () => {
+                        setIsDrawing(true);
+                        try {
+                          await startAuction();
+                        } finally {
+                          setIsDrawing(false);
+                        }
+                      }}
+                      disabled={isDrawing || !activeSet}
+                      className="ipl-slant ipl-gold-gradient hover:brightness-110 text-slate-950 font-black text-xs sm:text-sm py-2.5 px-6 flex items-center gap-2 shadow-lg shadow-amber-500/25 transition transform hover:scale-105 cursor-pointer uppercase tracking-wider disabled:opacity-40"
+                    >
+                      <Play className="w-4 h-4 fill-current" />
+                      <span>
+                        {isDrawing
+                          ? 'Starting...'
+                          : activeSet
+                          ? `Start Auction (Set ${activeSet.setNo}: ${activeSet.setCode})`
+                          : 'Start Auction'}
+                      </span>
+                    </button>
+                  ) : auctionPhase === 'SET_COMPLETE' && nextSet ? (
+                    <button
+                      onClick={async () => {
+                        setIsDrawing(true);
+                        try {
+                          await startNextSet();
+                        } finally {
+                          setIsDrawing(false);
+                        }
+                      }}
+                      disabled={isDrawing}
+                      className="ipl-slant bg-gradient-to-r from-emerald-400 to-teal-300 hover:brightness-110 text-slate-950 font-black text-xs sm:text-sm py-2.5 px-6 flex items-center gap-2 shadow-lg shadow-emerald-500/25 transition transform hover:scale-105 cursor-pointer uppercase tracking-wider disabled:opacity-40"
+                    >
+                      <ArrowRight className="w-4 h-4" />
+                      <span>
+                        {isDrawing
+                          ? `Opening Set ${nextSet.setNo}...`
+                          : `Start Next Set → Set ${nextSet.setNo} (${nextSet.setCode})`}
+                      </span>
+                    </button>
+                  ) : auctionPhase === 'AUCTION_COMPLETE' ? (
+                    <button
+                      onClick={() => onConcludeAuction?.()}
+                      disabled={room?.phase === 'COMPLETED'}
+                      className="ipl-slant ipl-gold-gradient hover:brightness-110 text-slate-950 font-black text-xs sm:text-sm py-2.5 px-6 flex items-center gap-2 shadow-lg shadow-amber-500/25 transition transform hover:scale-105 cursor-pointer uppercase tracking-wider disabled:opacity-40"
+                    >
+                      <CheckCircle2 className="w-4 h-4" />
+                      <span>
+                        {room?.phase === 'COMPLETED' ? 'Auction Concluded' : 'Conclude & Save Auction'}
+                      </span>
+                    </button>
+                  ) : (
+                    <button
+                      onClick={async () => {
+                        setIsDrawing(true);
+                        try {
+                          await nominateNext({ mode: 'RANDOM' });
+                        } finally {
+                          setIsDrawing(false);
+                        }
+                      }}
+                      disabled={isDrawing || room?.phase === 'COMPLETED'}
+                      className="ipl-slant ipl-gold-gradient hover:brightness-110 text-slate-950 font-black text-xs sm:text-sm py-2.5 px-6 flex items-center gap-2 shadow-lg shadow-amber-500/25 transition transform hover:scale-105 cursor-pointer uppercase tracking-wider disabled:opacity-40"
+                    >
+                      <Dice5 className="w-4 h-4" />
+                      <span>
+                        {isDrawing
+                          ? 'Drawing...'
+                          : activeSet
+                          ? `🎲 Draw Next (${activeSet.setCode})`
+                          : '🎲 Draw Next Player'}
+                      </span>
+                    </button>
+                  )}
+
+                  {auctionPhase === 'IN_SET' && (
+                    <button
+                      onClick={() => togglePauseAuction()}
+                      className={`text-xs font-bold py-2.5 px-3 rounded-xl flex items-center gap-1.5 transition cursor-pointer border uppercase tracking-wider ${
+                        room?.isAuctionPaused
+                          ? 'ipl-gold-gradient text-slate-950 border-amber-400 animate-pulse font-black'
+                          : 'bg-[#070D26] text-slate-300 border-white/15 hover:bg-[#0E1A4A]'
+                      }`}
+                    >
+                      {room?.isAuctionPaused ? <Play className="w-4 h-4 fill-current" /> : <Pause className="w-4 h-4" />}
+                      <span className="hidden sm:inline">{room?.isAuctionPaused ? 'Resume' : 'Pause'}</span>
+                    </button>
+                  )}
+                </div>
+              );
+            })()
           )
         ) : (
           /* PARTICIPANT MANUAL VOICE BIDDING SUITE (RAISE HAND <-> LOWER HAND) */

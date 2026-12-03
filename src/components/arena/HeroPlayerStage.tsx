@@ -12,13 +12,16 @@ import {
   Sparkles,
   Trophy,
   Shield,
+  Play,
+  ArrowRight,
+  CheckCircle2,
 } from 'lucide-react';
 import { useAuctionStore } from '@/store/auctionStore';
 import { FRANCHISES } from '@/data/franchises';
 import { formatIndianCurrency } from '@/lib/utils';
-import { PlayerSet } from '@/types/auction';
 import { FranchiseLogo } from '@/components/common/FranchiseLogo';
 import { getFranchiseTheme, BroadcastCricketSilhouette } from '@/lib/franchiseThemes';
+import { getOrderedSetsForPool, normalizeSetCode, formatSetLabel } from '@/lib/setUtils';
 import {
   playGavelHammer,
 } from '@/lib/auctionSounds';
@@ -26,19 +29,21 @@ import {
 interface HeroPlayerStageProps {
   onOpenCatalog?: () => void;
   onOpenCustomPlayer?: () => void;
+  onConcludeAuction?: () => void;
 }
 
 export const HeroPlayerStage: React.FC<HeroPlayerStageProps> = ({
   onOpenCatalog,
   onOpenCustomPlayer,
+  onConcludeAuction,
 }) => {
-  const { room, userId, nominateNext } = useAuctionStore();
+  const { room, userId, startAuction, startNextSet, nominateNext } = useAuctionStore();
 
   // Strict single-authoritative reactive role check
   const isAuctioneer = !!userId && room?.auctioneerId === userId;
 
-  const [selectedSet, setSelectedSet] = useState<string>('ALL');
   const [isDrawing, setIsDrawing] = useState(false);
+  const [stageError, setStageError] = useState<string | null>(null);
   const [isMounted, setIsMounted] = useState(false);
 
   useEffect(() => {
@@ -75,32 +80,77 @@ export const HeroPlayerStage: React.FC<HeroPlayerStageProps> = ({
     .filter((b) => !b.playerId || b.playerId === activePlayer?.id)
     .slice(0, 4);
 
-  const handleDrawNext = async () => {
+  const orderedSets =
+    room?.orderedSets && room.orderedSets.length > 0
+      ? room.orderedSets
+      : getOrderedSetsForPool(room?.allPlayers || []);
+  const currentSetIndex = Math.max(
+    0,
+    Math.min(room?.currentSetIndex ?? 0, Math.max(0, orderedSets.length - 1))
+  );
+  const activeSet = orderedSets[currentSetIndex] || null;
+  const nextSet = currentSetIndex + 1 < orderedSets.length ? orderedSets[currentSetIndex + 1] : null;
+  const playersInActiveSet = activeSet
+    ? (room?.allPlayers || []).filter(
+        (p) => normalizeSetCode(p.setCode || p.set) === activeSet.setCode
+      )
+    : [];
+  const remainingInActiveSet = playersInActiveSet.filter(
+    (p) => p.status !== 'SOLD' && p.status !== 'UNSOLD'
+  ).length;
+  const soldInActiveSet = playersInActiveSet.filter((p) => p.status === 'SOLD').length;
+  const unsoldInActiveSet = playersInActiveSet.filter((p) => p.status === 'UNSOLD').length;
+  const auctionPhase =
+    room?.phase === 'COMPLETED'
+      ? 'AUCTION_COMPLETE'
+      : room?.auctionPhase || (room?.activePlayer ? 'IN_SET' : 'PRE_START');
+
+  const handleStartAuction = async () => {
     setIsDrawing(true);
+    setStageError(null);
     try {
-      const res = await nominateNext({
-        mode: 'RANDOM',
-        set: selectedSet === 'ALL' ? undefined : selectedSet,
-      });
+      const res = await startAuction();
       if (!res.success && res.error) {
-        alert(res.error);
+        setStageError(res.error);
       }
     } catch (err: unknown) {
-      alert(err instanceof Error ? err.message : 'Failed to nominate next player');
+      setStageError(err instanceof Error ? err.message : 'Failed to start auction');
     } finally {
       setIsDrawing(false);
     }
   };
 
-  const sets: PlayerSet[] = [
-    'Marquee',
-    'Batters',
-    'All-Rounders',
-    'Wicketkeepers',
-    'Fast Bowlers',
-    'Spinners',
-    'Accelerated',
-  ];
+  const handleStartNextSet = async () => {
+    setIsDrawing(true);
+    setStageError(null);
+    try {
+      const res = await startNextSet();
+      if (!res.success && res.error) {
+        setStageError(res.error);
+      }
+    } catch (err: unknown) {
+      setStageError(err instanceof Error ? err.message : 'Failed to start next set');
+    } finally {
+      setIsDrawing(false);
+    }
+  };
+
+  const handleDrawNext = async () => {
+    setIsDrawing(true);
+    setStageError(null);
+    try {
+      const res = await nominateNext({
+        mode: 'RANDOM',
+      });
+      if (!res.success && res.error) {
+        setStageError(res.error);
+      }
+    } catch (err: unknown) {
+      setStageError(err instanceof Error ? err.message : 'Failed to nominate next player');
+    } finally {
+      setIsDrawing(false);
+    }
+  };
 
   // Derive role label format
   const getRoleBadge = (roleStr?: string) => {
@@ -394,61 +444,120 @@ export const HeroPlayerStage: React.FC<HeroPlayerStageProps> = ({
           </div>
 
           <span className="text-xs font-display font-bold uppercase tracking-widest text-amber-400 mb-1">
-            TATA IPL 2027 MINI-AUCTION
+            TATA IPL 2027 • STRICT SET-BY-SET ARENA
           </span>
-          <h2 className="font-display font-black text-3xl sm:text-4xl text-white tracking-tight uppercase drop-shadow">
-            LIVE AUCTION STAGE
+          <h2 className="font-display font-black text-2xl sm:text-3xl text-white tracking-tight uppercase drop-shadow">
+            {auctionPhase === 'PRE_START' && activeSet
+              ? `UP FIRST: SET ${activeSet.setNo} (${activeSet.setCode})`
+              : auctionPhase === 'SET_COMPLETE' && activeSet
+              ? `SET ${activeSet.setNo} (${activeSet.setCode}) COMPLETE`
+              : auctionPhase === 'AUCTION_COMPLETE'
+              ? 'AUCTION POOL COMPLETE'
+              : activeSet
+              ? `SET ${activeSet.setNo} (${activeSet.setCode}) LIVE`
+              : 'LIVE AUCTION STAGE'}
           </h2>
           <p className="text-xs text-slate-300 max-w-md mt-1 leading-relaxed font-sans">
-            Ready for next player nomination onto the auction block. Filter by pool or draw directly.
+            {auctionPhase === 'PRE_START' && activeSet
+              ? `${formatSetLabel(activeSet.setCode)} • ${playersInActiveSet.length} players queued in Set ${activeSet.setNo}. Players unlock randomly within each set.`
+              : auctionPhase === 'SET_COMPLETE' && activeSet && nextSet
+              ? `${soldInActiveSet} sold, ${unsoldInActiveSet} unsold in ${activeSet.setCode}. Up next: Set ${nextSet.setNo} (${nextSet.setCode} — ${formatSetLabel(nextSet.setCode)}).`
+              : auctionPhase === 'AUCTION_COMPLETE'
+              ? 'All scheduled sets have concluded. Review final totals or click Conclude & Save Auction to archive results.'
+              : activeSet
+              ? `${formatSetLabel(activeSet.setCode)} • ${remainingInActiveSet} of ${playersInActiveSet.length} players remaining in this set.`
+              : 'Ready for next player nomination onto the auction block.'}
           </p>
 
-          {/* Session Stats Badges */}
-          <div className="flex flex-wrap items-center justify-center gap-2.5 mt-5 text-xs font-display">
-            <span className="bg-[#050922] border border-emerald-500/40 text-emerald-300 font-bold px-3.5 py-1.5 rounded-xl shadow-sm flex items-center gap-1.5">
+          {/* Set / Session Stats Badges */}
+          <div className="flex flex-wrap items-center justify-center gap-2 mt-4 text-xs font-display">
+            {activeSet && (
+              <span className="bg-[#050922] border border-amber-500/40 text-amber-300 font-bold px-3 py-1.5 rounded-xl shadow-sm flex items-center gap-1.5">
+                <span>🎯 SET:</span>
+                <strong className="text-white tabular-nums font-black">
+                  {currentSetIndex + 1}/{orderedSets.length} ({activeSet.setCode})
+                </strong>
+              </span>
+            )}
+            <span className="bg-[#050922] border border-emerald-500/40 text-emerald-300 font-bold px-3 py-1.5 rounded-xl shadow-sm flex items-center gap-1.5">
               <span>⭐ SOLD:</span>
               <strong className="text-white tabular-nums font-black">{room?.soldHistory?.length || 0}</strong>
             </span>
-            <span className="bg-[#050922] border border-amber-500/40 text-amber-300 font-bold px-3.5 py-1.5 rounded-xl shadow-sm flex items-center gap-1.5">
-              <span>📦 IN POOL:</span>
-              <strong className="text-white tabular-nums font-black">
-                {room?.allPlayers?.filter((p) => p.status === 'UPCOMING').length || 0}
-              </strong>
+            <span className="bg-[#050922] border border-cyan-500/40 text-cyan-300 font-bold px-3 py-1.5 rounded-xl shadow-sm flex items-center gap-1.5">
+              <span>📦 SET LEFT:</span>
+              <strong className="text-white tabular-nums font-black">{remainingInActiveSet}</strong>
             </span>
-            <span className="bg-[#050922] border border-rose-500/40 text-rose-300 font-bold px-3.5 py-1.5 rounded-xl shadow-sm flex items-center gap-1.5">
+            <span className="bg-[#050922] border border-rose-500/40 text-rose-300 font-bold px-3 py-1.5 rounded-xl shadow-sm flex items-center gap-1.5">
               <span>❌ UNSOLD:</span>
               <strong className="text-white tabular-nums font-black">{room?.unsoldHistory?.length || 0}</strong>
             </span>
           </div>
 
-          {/* Auctioneer Controls / Waiting State */}
-          <div className="w-full mt-6" suppressHydrationWarning>
+          {stageError && (
+            <div className="mt-3 px-3 py-2 rounded-xl bg-rose-950/70 border border-rose-500/40 text-rose-300 text-xs font-medium max-w-md">
+              {stageError}
+            </div>
+          )}
+
+          {/* Auctioneer Three-Stage Controls / Waiting State */}
+          <div className="w-full mt-5 max-w-md mx-auto" suppressHydrationWarning>
             {isMounted && isAuctioneer ? (
               <div className="flex flex-col gap-3">
-                {/* Pool Filter Dropdown + CTA Button */}
-                <div className="flex flex-col sm:flex-row items-center gap-2.5 w-full">
-                  <select
-                    value={selectedSet}
-                    onChange={(e) => setSelectedSet(e.target.value)}
-                    className="w-full sm:w-52 bg-[#050922] border-2 border-amber-500/40 text-amber-300 text-xs font-display font-bold px-3.5 py-3 rounded-xl outline-none cursor-pointer focus:border-amber-400 uppercase tracking-wide"
+                {auctionPhase === 'PRE_START' ? (
+                  <button
+                    onClick={handleStartAuction}
+                    disabled={isDrawing || !activeSet}
+                    className="ipl-slant w-full ipl-gold-gradient hover:brightness-110 disabled:opacity-40 text-slate-950 font-display font-black py-3.5 px-6 text-base tracking-wider flex items-center justify-center gap-2 shadow-xl shadow-amber-500/25 transition transform hover:scale-[1.01] cursor-pointer uppercase"
                   >
-                    <option value="ALL">🎲 ALL POOLS (RANDOM)</option>
-                    {sets.map((s) => (
-                      <option key={s} value={s}>
-                        🏏 {s.toUpperCase()}
-                      </option>
-                    ))}
-                  </select>
-
+                    <Play className="w-5 h-5 fill-current" />
+                    <span>
+                      {isDrawing
+                        ? 'STARTING SET 1...'
+                        : activeSet
+                        ? `Start Auction (Set ${activeSet.setNo}: ${activeSet.setCode})`
+                        : 'Start Auction'}
+                    </span>
+                  </button>
+                ) : auctionPhase === 'SET_COMPLETE' && nextSet ? (
+                  <button
+                    onClick={handleStartNextSet}
+                    disabled={isDrawing}
+                    className="ipl-slant w-full bg-gradient-to-r from-emerald-400 via-emerald-300 to-teal-300 hover:brightness-110 disabled:opacity-40 text-slate-950 font-display font-black py-3.5 px-6 text-base tracking-wider flex items-center justify-center gap-2 shadow-xl shadow-emerald-500/25 transition transform hover:scale-[1.01] cursor-pointer uppercase"
+                  >
+                    <ArrowRight className="w-5 h-5" />
+                    <span>
+                      {isDrawing
+                        ? `OPENING SET ${nextSet.setNo}...`
+                        : `Start Next Set → Set ${nextSet.setNo} (${nextSet.setCode})`}
+                    </span>
+                  </button>
+                ) : auctionPhase === 'AUCTION_COMPLETE' ? (
+                  <button
+                    onClick={() => onConcludeAuction?.()}
+                    disabled={room?.phase === 'COMPLETED'}
+                    className="ipl-slant w-full ipl-gold-gradient hover:brightness-110 disabled:opacity-40 text-slate-950 font-display font-black py-3.5 px-6 text-base tracking-wider flex items-center justify-center gap-2 shadow-xl shadow-amber-500/25 transition transform hover:scale-[1.01] cursor-pointer uppercase"
+                  >
+                    <CheckCircle2 className="w-5 h-5" />
+                    <span>
+                      {room?.phase === 'COMPLETED' ? 'Auction Concluded & Saved' : 'Conclude & Save Auction'}
+                    </span>
+                  </button>
+                ) : (
                   <button
                     onClick={handleDrawNext}
                     disabled={isDrawing || room?.phase === 'COMPLETED'}
-                    className="ipl-slant flex-1 w-full ipl-gold-gradient hover:brightness-110 disabled:opacity-40 text-slate-950 font-display font-black py-3.5 px-6 text-base tracking-wider flex items-center justify-center gap-2 shadow-xl shadow-amber-500/25 transition transform hover:scale-[1.01] cursor-pointer uppercase"
+                    className="ipl-slant w-full ipl-gold-gradient hover:brightness-110 disabled:opacity-40 text-slate-950 font-display font-black py-3.5 px-6 text-base tracking-wider flex items-center justify-center gap-2 shadow-xl shadow-amber-500/25 transition transform hover:scale-[1.01] cursor-pointer uppercase"
                   >
                     <Dice5 className="w-5 h-5" />
-                    <span>{isDrawing ? 'NOMINATING PLAYER...' : 'NOMINATE NEXT PLAYER'}</span>
+                    <span>
+                      {isDrawing
+                        ? 'DRAWING FROM SET...'
+                        : activeSet
+                        ? `Draw Next Player (${activeSet.setCode})`
+                        : 'Draw Next Player'}
+                    </span>
                   </button>
-                </div>
+                )}
 
                 {/* Secondary Actions */}
                 <div className="flex items-center justify-center gap-2 pt-1 font-display">
@@ -458,11 +567,11 @@ export const HeroPlayerStage: React.FC<HeroPlayerStageProps> = ({
                       className="bg-[#070D26] hover:bg-[#0E1B4D] text-slate-200 border border-white/15 text-xs font-bold px-3.5 py-2 rounded-xl flex items-center gap-1.5 transition shadow cursor-pointer uppercase tracking-wider"
                     >
                       <Layers className="w-3.5 h-3.5 text-amber-400" />
-                      <span>Player Pool ({room?.allPlayers?.filter((p) => p.status === 'UPCOMING').length || 0})</span>
+                      <span>Set Catalog ({remainingInActiveSet}/{playersInActiveSet.length})</span>
                     </button>
                   )}
 
-                  {onOpenCustomPlayer && (
+                  {onOpenCustomPlayer && auctionPhase === 'IN_SET' && (
                     <button
                       onClick={onOpenCustomPlayer}
                       className="bg-[#070D26] hover:bg-[#0E1B4D] text-slate-200 border border-white/15 text-xs font-bold px-3.5 py-2 rounded-xl flex items-center gap-1.5 transition shadow cursor-pointer uppercase tracking-wider"
@@ -474,10 +583,18 @@ export const HeroPlayerStage: React.FC<HeroPlayerStageProps> = ({
                 </div>
               </div>
             ) : (
-              <div className="p-3.5 rounded-2xl bg-[#050922] border border-amber-500/30 text-xs text-slate-300 flex items-center justify-center gap-2.5">
-                <span className="w-2.5 h-2.5 rounded-full bg-amber-400 animate-ping" />
+              <div className="p-3.5 rounded-2xl bg-[#050922] border border-amber-500/30 text-xs text-slate-300 flex items-center justify-center gap-2.5 text-center">
+                <span className="w-2.5 h-2.5 rounded-full bg-amber-400 animate-ping shrink-0" />
                 <span className="font-display font-bold uppercase tracking-wide text-amber-300">
-                  AWAITING AUCTIONEER TO NOMINATE NEXT PLAYER ONTO THE STAGE...
+                  {auctionPhase === 'PRE_START' && activeSet
+                    ? `WAITING FOR AUCTIONEER TO START THE AUCTION — UP FIRST: SET ${activeSet.setNo} (${activeSet.setCode})`
+                    : auctionPhase === 'SET_COMPLETE' && activeSet && nextSet
+                    ? `SET ${activeSet.setNo} (${activeSet.setCode}) COMPLETE — WAITING FOR AUCTIONEER TO START SET ${nextSet.setNo} (${nextSet.setCode})`
+                    : auctionPhase === 'AUCTION_COMPLETE'
+                    ? 'ALL SETS COMPLETE — WAITING FOR AUCTIONEER TO CONCLUDE & SAVE AUCTION'
+                    : activeSet
+                    ? `AWAITING AUCTIONEER TO DRAW NEXT PLAYER IN SET ${activeSet.setNo} (${activeSet.setCode})...`
+                    : 'AWAITING AUCTIONEER TO NOMINATE NEXT PLAYER...'}
                 </span>
               </div>
             )}

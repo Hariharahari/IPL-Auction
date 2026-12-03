@@ -6,6 +6,7 @@ import {
 } from '@/server/globalMasterStore';
 import { isAdmin, SUPER_ADMIN_EMAIL } from '@/server/scheduleService';
 import { auctionEngine } from '@/server/auctionEngine';
+import { resolveSetMetadata } from '@/lib/setUtils';
 
 export async function POST(req: NextRequest) {
   try {
@@ -75,18 +76,23 @@ export async function POST(req: NextRequest) {
           auctionEngine.uploadPlayerPool(
             c,
             room.hostId || 'admin',
-            players.map((p) => ({
-              name: p.name,
-              role: p.role,
-              country: p.country,
-              isOverseas: p.isOverseas,
-              basePrice: p.basePrice,
-              set: p.set,
-              previousTeam: p.previousTeam || null,
-              statsSummary: `${p.role} • ${p.country}`,
-              isCustom: true,
-              imageUrl: p.imageUrl,
-            })),
+            players.map((p, idx) => {
+              const resolved = resolveSetMetadata(p.setCode || p.set, p.setNo, idx + 1);
+              return {
+                name: p.name,
+                role: p.role,
+                country: p.country,
+                isOverseas: p.isOverseas,
+                basePrice: p.basePrice,
+                set: resolved.setCode,
+                setNo: resolved.setNo,
+                setCode: resolved.setCode,
+                previousTeam: p.previousTeam || null,
+                statsSummary: `${p.role} • ${p.country}`,
+                isCustom: true,
+                imageUrl: p.imageUrl,
+              };
+            }),
             mode
           );
         }

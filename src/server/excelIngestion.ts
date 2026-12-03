@@ -2,6 +2,7 @@ import * as XLSX from 'xlsx';
 import { FranchiseCode, PlayerRole, PlayerSet } from '@/types/auction';
 import { IPL_2027_MINI_AUCTION_PURSE_DEFAULTS } from './rules';
 import { FRANCHISE_LIST } from '@/data/franchises';
+import { resolveSetMetadata } from '@/lib/setUtils';
 
 export interface ParsedTeamPurse {
   team: FranchiseCode;
@@ -27,6 +28,8 @@ export interface ParsedAuctionPoolPlayer {
   isOverseas: boolean;
   basePrice: number; // in Lakhs
   set: PlayerSet;
+  setNo: number;
+  setCode: string;
   previousTeam?: FranchiseCode | null;
   imageUrl?: string;
 }
@@ -89,7 +92,15 @@ export function parseAuctionPoolRows(rows: Record<string, unknown>[]): ParsedAuc
     const countryKey = findKey('country') || findKey('nation');
     const overseasKey = findKey('overseas') || findKey('isoverseas');
     const priceKey = findKey('baseprice') || findKey('price') || findKey('base');
-    const setKey = findKey('set') || findKey('category');
+    const setNoKey = keys.find((k) => {
+      const n = k.toLowerCase().replace(/[^a-z]/g, '');
+      return n === 'setno' || n === 'setnumber' || n === 'setnum' || n === 'setid';
+    });
+    const setCodeKey = keys.find((k) => {
+      const n = k.toLowerCase().replace(/[^a-z]/g, '');
+      return n === 'setcode' || n === 'set';
+    });
+    const setKey = setCodeKey || findKey('set') || findKey('category');
     const prevKey = findKey('prev') || findKey('team');
     const imgKey = findKey('image') || findKey('photo') || findKey('url');
 
@@ -103,7 +114,9 @@ export function parseAuctionPoolRows(rows: Record<string, unknown>[]): ParsedAuc
       : country.toLowerCase() !== 'india';
 
     const basePrice = priceKey ? normalizePrice(row[priceKey], 20) : 20;
-    const set = setKey ? String(row[setKey] || '').trim() || 'Accelerated' : 'Accelerated';
+    const rawSet = setKey ? String(row[setKey] || '').trim() || 'BA1' : 'BA1';
+    const rawSetNo = setNoKey ? row[setNoKey] : undefined;
+    const resolvedSet = resolveSetMetadata(rawSet, rawSetNo);
     const previousTeam = prevKey ? normalizeFranchise(row[prevKey]) : null;
     const imageUrl = imgKey ? String(row[imgKey] || '').trim() : undefined;
 
@@ -113,7 +126,9 @@ export function parseAuctionPoolRows(rows: Record<string, unknown>[]): ParsedAuc
       country,
       isOverseas,
       basePrice,
-      set: set as PlayerSet,
+      set: resolvedSet.setCode as PlayerSet,
+      setNo: resolvedSet.setNo,
+      setCode: resolvedSet.setCode,
       previousTeam,
       imageUrl: imageUrl || undefined,
     });

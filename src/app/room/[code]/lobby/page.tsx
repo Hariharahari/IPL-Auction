@@ -41,7 +41,7 @@ export default function RoomLobbyPage() {
     initSocket,
     claimRole,
     setCaptain,
-    startAuction,
+    enterArena,
   } = useAuctionStore();
 
   const [copied, setCopied] = useState(false);
@@ -49,8 +49,6 @@ export default function RoomLobbyPage() {
   const [actionError, setActionError] = useState<string | null>(null);
   const [isUploadModalOpen, setIsUploadModalOpen] = useState(false);
   const [uploadInitialTarget, setUploadInitialTarget] = useState<UploadTarget>('RETAINED_SQUADS');
-  const [autoRandomStart, setAutoRandomStart] = useState(true);
-  const [startSet, setStartSet] = useState('Marquee');
 
   useEffect(() => {
     if (roomCode) {
@@ -98,15 +96,11 @@ export default function RoomLobbyPage() {
     setIsStarting(true);
     setActionError(null);
     try {
-      const res = await startAuction({
-        autoNominate: autoRandomStart,
-        mode: 'RANDOM',
-        set: startSet,
-      });
+      const res = await enterArena();
       if (res.success) {
         router.push(`/room/${roomCode}/arena`);
       } else {
-        setActionError(res.error || 'Failed to start auction');
+        setActionError(res.error || 'Failed to launch live arena');
       }
     } finally {
       setIsStarting(false);
@@ -191,32 +185,9 @@ export default function RoomLobbyPage() {
                 <span>Upload Auction Pool</span>
               </button>
 
-              {/* Start Mode Options */}
-              <div className="flex items-center gap-1.5 bg-slate-900 border border-amber-500/30 px-2.5 py-1.5 rounded-xl text-xs">
-                <input
-                  type="checkbox"
-                  id="autoRandom"
-                  checked={autoRandomStart}
-                  onChange={(e) => setAutoRandomStart(e.target.checked)}
-                  className="rounded text-amber-500 focus:ring-0 cursor-pointer"
-                />
-                <label htmlFor="autoRandom" className="text-slate-300 font-bold text-[11px] cursor-pointer flex items-center gap-1">
-                  <span>🎲 Random 1st:</span>
-                </label>
-                <select
-                  value={startSet}
-                  onChange={(e) => setStartSet(e.target.value)}
-                  disabled={!autoRandomStart}
-                  className="bg-slate-950 border border-slate-700 text-amber-300 font-bold text-[11px] rounded px-1.5 py-0.5 outline-none cursor-pointer disabled:opacity-40"
-                >
-                  <option value="Marquee">Marquee</option>
-                  <option value="Batters">Batters</option>
-                  <option value="All-Rounders">All-Rounders</option>
-                  <option value="Wicketkeepers">Wicketkeepers</option>
-                  <option value="Fast Bowlers">Fast Bowlers</option>
-                  <option value="Spinners">Spinners</option>
-                  <option value="ALL">All Pools</option>
-                </select>
+              {/* Strict Set-by-Set Progression Info */}
+              <div className="hidden md:flex items-center gap-1.5 bg-slate-900 border border-amber-500/30 px-3 py-1.5 rounded-xl text-[11px] font-bold text-amber-300">
+                <span>🎯 Strict Set-by-Set Progression (Set 1 First)</span>
               </div>
 
               <button
@@ -229,7 +200,7 @@ export default function RoomLobbyPage() {
                 }`}
               >
                 <Play className="w-4 h-4 fill-current" />
-                <span>{isStarting ? 'Starting...' : 'Start Live Auction'}</span>
+                <span>{isStarting ? 'Launching...' : 'Launch Live Arena'}</span>
               </button>
 
               <button

@@ -4,6 +4,7 @@ import { FRANCHISE_LIST } from '@/data/franchises';
 import { IPL_2027_MINI_AUCTION_PURSE_DEFAULTS, generateRoomAccessCodes } from './rules';
 import { isSuperAdminEmail } from '@/lib/utils';
 import { saveConductedSession, getConductedSession } from './conductedStore';
+import { ensurePlayerSetMetadata, getOrderedSetsForPool, resolveSetMetadata } from '@/lib/setUtils';
 
 /**
  * Persists Room, Franchise Teams, and Member records to PostgreSQL
@@ -133,6 +134,8 @@ export async function persistRoomState(room: AuctionRoomState): Promise<void> {
       bidHistory: room.bidHistory || existingLiveState.bidHistory || [],
       isAuctionPaused: isCompletedDb ? false : room.isAuctionPaused || false,
       tempAuctioneerId: room.tempAuctioneerId || null,
+      auctionPhase: isCompletedDb ? 'AUCTION_COMPLETE' : room.auctionPhase || 'PRE_START',
+      currentSetIndex: room.currentSetIndex || 0,
       handRaiseCounter: isCompletedDb ? 0 : room.handRaiseCounter || 0,
       handRaiseQueue: isCompletedDb ? [] : room.handRaiseQueue || [],
       battlefield: isCompletedDb
@@ -155,6 +158,8 @@ export async function persistRoomState(room: AuctionRoomState): Promise<void> {
         hostId: room.hostId,
         auctioneerId: room.auctioneerId,
         status,
+        auctionPhase: isCompletedDb ? 'AUCTION_COMPLETE' : room.auctionPhase || 'PRE_START',
+        currentSetIndex: room.currentSetIndex || 0,
         configJson: JSON.stringify(mergedConfig),
         liveStateJson: JSON.stringify(mergedLiveState),
       },
@@ -163,6 +168,8 @@ export async function persistRoomState(room: AuctionRoomState): Promise<void> {
         hostId: room.hostId,
         auctioneerId: room.auctioneerId,
         status,
+        auctionPhase: isCompletedDb ? 'AUCTION_COMPLETE' : room.auctionPhase || 'PRE_START',
+        currentSetIndex: room.currentSetIndex || 0,
         configJson: JSON.stringify(mergedConfig),
         liveStateJson: JSON.stringify(mergedLiveState),
       },
@@ -308,19 +315,24 @@ export async function persistAuctionPool(
 
     if (players.length > 0) {
       await client.auctionPoolPlayer.createMany({
-        data: players.map((p, idx) => ({
-          roomId: dbRoom.id,
-          name: p.name,
-          role: p.role,
-          country: p.country,
-          isOverseas: p.isOverseas,
-          basePrice: p.basePrice,
-          set: p.set || 'Accelerated',
-          previousTeam: p.previousTeam || null,
-          imageUrl: p.imageUrl || null,
-          status: p.status === 'SOLD' ? 'SOLD' : 'PENDING',
-          nominationOrder: idx + 1,
-        })),
+        data: players.map((p, idx) => {
+          const resolved = resolveSetMetadata(p.setCode || p.set, p.setNo, idx + 1);
+          return {
+            roomId: dbRoom.id,
+            name: p.name,
+            role: p.role,
+            country: p.country,
+            isOverseas: p.isOverseas,
+            basePrice: p.basePrice,
+            set: p.set || resolved.setCode,
+            setNo: resolved.setNo,
+            setCode: resolved.setCode,
+            previousTeam: p.previousTeam || null,
+            imageUrl: p.imageUrl || null,
+            status: p.status === 'SOLD' ? 'SOLD' : 'PENDING',
+            nominationOrder: idx + 1,
+          };
+        }),
         skipDuplicates: true,
       });
     }
@@ -626,33 +638,49 @@ export async function rehydrateRoomFromDb(roomCode: string): Promise<AuctionRoom
 
     // Reconstruct catalog of all players
     const activePlayerNameLower = liveState.activePlayer?.name?.trim()?.toLowerCase();
-    const allPlayers: Player[] = dbRoom.poolPlayers.map((pp) => ({
-      id: pp.id,
-      name: pp.name,
-      role: pp.role as any,
-      country: pp.country,
-      isOverseas: pp.isOverseas,
-      basePrice: pp.basePrice,
-      previousTeam: (pp.previousTeam as FranchiseCode) || null,
-      statsSummary: `Base Price ₹${(pp.basePrice / 100).toFixed(2)} Cr`,
-      set: pp.set as any,
-      status:
-        pp.status === 'SOLD'
-          ? 'SOLD'
-          : pp.status === 'UNSOLD'
-          ? 'UNSOLD'
-          : pp.status === 'ON_BLOCK' || (activePlayerNameLower && pp.name.trim().toLowerCase() === activePlayerNameLower)
-          ? 'NOMINATED'
-          : 'UPCOMING',
-      soldTo: (pp.soldToTeam as FranchiseCode) || null,
-      soldAmount: pp.soldPrice || null,
-      imageUrl: pp.imageUrl || undefined,
-    }));
+    const allPlayers: Player[] = dbRoom.poolPlayers.map((pp, idx) => {
+      const resolved = resolveSetMetadata(pp.setCode || pp.set, pp.setNo, idx + 1);
+      return {
+        id: pp.id,
+        name: pp.name,
+        role: pp.role as any,
+        country: pp.country,
+        isOverseas: pp.isOverseas,
+        basePrice: pp.basePrice,
+        previousTeam: (pp.previousTeam as FranchiseCode) || null,
+        statsSummary: `Base Price ₹${(pp.basePrice / 100).toFixed(2)} Cr`,
+        set: (pp.set || resolved.setCode) as any,
+        setNo: pp.setNo || resolved.setNo,
+        setCode: pp.setCode || resolved.setCode,
+        status:
+          pp.status === 'SOLD'
+            ? 'SOLD'
+            : pp.status === 'UNSOLD'
+            ? 'UNSOLD'
+            : pp.status === 'ON_BLOCK' || (activePlayerNameLower && pp.name.trim().toLowerCase() === activePlayerNameLower)
+            ? 'NOMINATED'
+            : 'UPCOMING',
+        soldTo: (pp.soldToTeam as FranchiseCode) || null,
+        soldAmount: pp.soldPrice || null,
+        imageUrl: pp.imageUrl || undefined,
+      };
+    });
 
     const isCompleted =
       dbRoom.status === 'COMPLETED' ||
       liveState.phase === 'COMPLETED' ||
       config.status === 'COMPLETED';
+
+    const orderedSets = getOrderedSetsForPool(allPlayers);
+    const restoredAuctionPhase = isCompleted
+      ? 'AUCTION_COMPLETE'
+      : liveState.auctionPhase || (dbRoom as any).auctionPhase || 'PRE_START';
+    const restoredSetIndex =
+      typeof liveState.currentSetIndex === 'number'
+        ? liveState.currentSetIndex
+        : typeof (dbRoom as any).currentSetIndex === 'number'
+        ? (dbRoom as any).currentSetIndex
+        : 0;
 
     const restoredRoom: AuctionRoomState = {
       roomCode: dbRoom.code,
@@ -725,6 +753,9 @@ export async function rehydrateRoomFromDb(roomCode: string): Promise<AuctionRoom
               imageUrl: pp.imageUrl || undefined,
             })),
       allPlayers,
+      auctionPhase: restoredAuctionPhase,
+      currentSetIndex: restoredSetIndex,
+      orderedSets,
       handRaiseCounter: isCompleted ? 0 : liveState.handRaiseCounter || 0,
       handRaiseQueue: isCompleted ? [] : restoredQueue,
       battlefield: isCompleted
@@ -790,7 +821,12 @@ export async function rehydrateRoomFromDb(roomCode: string): Promise<AuctionRoom
     bidHistory: session.bidHistory || [],
     soldHistory: session.soldPlayers || [],
     unsoldHistory: session.unsoldPlayers || [],
-    allPlayers: [...(session.soldPlayers || []), ...(session.unsoldPlayers || [])],
+    allPlayers: [...(session.soldPlayers || []), ...(session.unsoldPlayers || [])].map((p, idx) =>
+      ensurePlayerSetMetadata(p, idx + 1)
+    ),
+    auctionPhase: isSessionCompleted ? 'AUCTION_COMPLETE' : 'PRE_START',
+    currentSetIndex: 0,
+    orderedSets: getOrderedSetsForPool([...(session.soldPlayers || []), ...(session.unsoldPlayers || [])]),
     handRaiseCounter: 0,
     handRaiseQueue: [],
     battlefield: { isActive: false, contenders: [], eliminatedTeams: [] },

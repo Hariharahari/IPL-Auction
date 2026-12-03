@@ -1,6 +1,7 @@
 import {
   AuctionPhase,
   AuctionRoomState,
+  AuctionSetInfo,
   BattlefieldState,
   BidRecord,
   BoughtPlayer,
@@ -10,8 +11,15 @@ import {
   PlayerRole,
   RoomSettings,
   RoomUser,
+  SetAuctionPhase,
   UserRole,
 } from '@/types/auction';
+import {
+  ensurePlayerSetMetadata,
+  getOrderedSetsForPool,
+  normalizeSetCode,
+  resolveSetMetadata,
+} from '@/lib/setUtils';
 import { FRANCHISES, FRANCHISE_LIST } from '@/data/franchises';
 import { getNextBidAmount, IPL_2027_MINI_AUCTION_PURSE_DEFAULTS, validateBid, generateRoomAccessCodes } from './rules';
 import {
@@ -114,9 +122,94 @@ export class AuctionEngine {
   }
 
   private notify(roomCode: string, eventName: string, eventData?: unknown) {
-    const room = rooms.get(roomCode);
+    const code = roomCode.toUpperCase();
+    const room = rooms.get(code);
     if (room && this.onStateChangeCallback) {
-      this.onStateChangeCallback(roomCode, room, eventName, eventData);
+      this.onStateChangeCallback(code, room, eventName, eventData);
+    }
+  }
+
+  /**
+   * Ensures every pool player has valid setNo & normalized setCode,
+   * keeps orderedSets synchronized, and initializes set state machine fields.
+   */
+  public syncSetMetadata(room: AuctionRoomState): AuctionSetInfo[] {
+    if (!Array.isArray(room.allPlayers)) {
+      room.allPlayers = [];
+    }
+
+    room.allPlayers = room.allPlayers.map((p) => ensurePlayerSetMetadata(p));
+
+    const orderedSets = getOrderedSetsForPool(room.allPlayers);
+    room.orderedSets = orderedSets;
+
+    if (typeof room.currentSetIndex !== 'number' || isNaN(room.currentSetIndex) || room.currentSetIndex < 0) {
+      room.currentSetIndex = 0;
+    } else if (orderedSets.length > 0 && room.currentSetIndex >= orderedSets.length) {
+      room.currentSetIndex = orderedSets.length - 1;
+    }
+
+    if (!room.auctionPhase) {
+      if (room.phase === 'COMPLETED') {
+        room.auctionPhase = 'AUCTION_COMPLETE';
+      } else if (room.activePlayer || room.phase === 'BIDDING_OPEN' || room.phase === 'SOLD' || room.phase === 'UNSOLD') {
+        room.auctionPhase = 'IN_SET';
+      } else {
+        room.auctionPhase = 'PRE_START';
+      }
+    }
+
+    return orderedSets;
+  }
+
+  public getActiveSetInfo(room: AuctionRoomState): AuctionSetInfo | null {
+    const orderedSets = this.syncSetMetadata(room);
+    if (orderedSets.length === 0) return null;
+    const idx = Math.max(0, Math.min(room.currentSetIndex ?? 0, orderedSets.length - 1));
+    room.currentSetIndex = idx;
+    return orderedSets[idx] || null;
+  }
+
+  private getRemainingCandidatesInSet(
+    room: AuctionRoomState,
+    setCode: string,
+    excludePlayerId?: string
+  ): Player[] {
+    const targetCode = normalizeSetCode(setCode);
+    const inSet = room.allPlayers.filter(
+      (p) => normalizeSetCode(p.setCode || p.set) === targetCode && p.id !== excludePlayerId
+    );
+    const upcoming = inSet.filter((p) => p.status === 'UPCOMING');
+    if (upcoming.length > 0) return upcoming;
+    return inSet.filter((p) => p.status === 'SKIPPED');
+  }
+
+  private evaluateSetCompletion(room: AuctionRoomState): 'SET_COMPLETE' | 'AUCTION_COMPLETE' | 'IN_SET' {
+    const orderedSets = this.syncSetMetadata(room);
+    const activeSet = this.getActiveSetInfo(room);
+
+    if (!activeSet) {
+      room.auctionPhase = orderedSets.length === 0 ? 'AUCTION_COMPLETE' : 'PRE_START';
+      return room.auctionPhase === 'AUCTION_COMPLETE' ? 'AUCTION_COMPLETE' : 'IN_SET';
+    }
+
+    const remaining = this.getRemainingCandidatesInSet(room, activeSet.setCode);
+    if (remaining.length > 0) {
+      room.auctionPhase = 'IN_SET';
+      return 'IN_SET';
+    }
+
+    const currentIndex = room.currentSetIndex ?? 0;
+    const hasNextSet = currentIndex < orderedSets.length - 1;
+
+    if (hasNextSet) {
+      room.auctionPhase = 'SET_COMPLETE';
+      room.lastActionMessage = `✅ Set ${activeSet.setNo} (${activeSet.setCode}) complete! Ready for Auctioneer to start Set ${orderedSets[currentIndex + 1].setNo} (${orderedSets[currentIndex + 1].setCode}).`;
+      return 'SET_COMPLETE';
+    } else {
+      room.auctionPhase = 'AUCTION_COMPLETE';
+      room.lastActionMessage = `🏆 All ${orderedSets.length} auction sets completed! Click "Conclude & Save Auction" to lock final squads.`;
+      return 'AUCTION_COMPLETE';
     }
   }
 
@@ -190,19 +283,26 @@ export class AuctionEngine {
       };
     });
 
-    const allPlayers: Player[] = globalData.auctionPool.map((p, idx) => ({
-      id: `pool_${roomCode}_${idx}`,
-      name: p.name,
-      role: p.role,
-      country: p.country,
-      isOverseas: p.isOverseas,
-      basePrice: p.basePrice,
-      set: p.set,
-      previousTeam: p.previousTeam || null,
-      statsSummary: `Base Price: ₹${(p.basePrice / 100).toFixed(2)} Cr`,
-      status: 'UPCOMING',
-      imageUrl: p.imageUrl,
-    }));
+    const allPlayers: Player[] = globalData.auctionPool.map((p, idx) => {
+      const meta = resolveSetMetadata((p as any).setCode || p.set, (p as any).setNo);
+      return {
+        id: `pool_${roomCode}_${idx}`,
+        name: p.name,
+        role: p.role,
+        country: p.country,
+        isOverseas: p.isOverseas,
+        basePrice: p.basePrice,
+        set: meta.setCode,
+        setNo: meta.setNo,
+        setCode: meta.setCode,
+        previousTeam: p.previousTeam || null,
+        statsSummary: `Base Price: ₹${(p.basePrice / 100).toFixed(2)} Cr`,
+        status: 'UPCOMING',
+        imageUrl: p.imageUrl,
+      };
+    });
+
+    const orderedSets = getOrderedSetsForPool(allPlayers);
 
     const hostUser: RoomUser = {
       id: hostId,
@@ -222,6 +322,9 @@ export class AuctionEngine {
       hostId,
       auctioneerId: hostId,
       phase: 'LOBBY',
+      auctionPhase: 'PRE_START',
+      currentSetIndex: 0,
+      orderedSets,
       settings,
       teams,
       users: {
@@ -277,6 +380,7 @@ export class AuctionEngine {
     if (!room) {
       const rehydrated = await rehydrateRoomFromDb(code);
       if (rehydrated) {
+        this.syncSetMetadata(rehydrated);
         rooms.set(code, rehydrated);
         room = rehydrated;
       } else {
@@ -287,6 +391,8 @@ export class AuctionEngine {
           return { error: 'Auction room not found' };
         }
       }
+    } else {
+      this.syncSetMetadata(room);
     }
 
     let user = room.users[userId];
@@ -326,6 +432,7 @@ export class AuctionEngine {
     if (!room) {
       const restored = await rehydrateRoomFromDb(code);
       if (restored) {
+        this.syncSetMetadata(restored);
         rooms.set(code, restored);
         room = restored;
       } else {
@@ -336,6 +443,8 @@ export class AuctionEngine {
           return { error: 'Auction room not found' };
         }
       }
+    } else {
+      this.syncSetMetadata(room);
     }
 
     if (!room.accessCodes) {
@@ -1229,43 +1338,179 @@ export class AuctionEngine {
     return { success: true };
   }
 
+  /**
+   * Transitions room from LOBBY into the Arena in PRE_START (waiting on Auctioneer to start Set 1)
+   */
+  public enterArena(
+    roomCode: string,
+    requesterId: string
+  ): { success: boolean; error?: string } {
+    const code = roomCode.toUpperCase();
+    const room = rooms.get(code);
+    if (!room) return { success: false, error: 'Room not found' };
+
+    if (!this.isAuctioneerAuthorized(room, requesterId)) {
+      return { success: false, error: 'Only the active Auctioneer can launch the Live Arena' };
+    }
+
+    if (room.phase === 'COMPLETED') {
+      return { success: false, error: 'Auction has already concluded' };
+    }
+
+    const orderedSets = this.syncSetMetadata(room);
+    if (room.phase === 'LOBBY') {
+      room.phase = 'IDLE';
+      room.auctionPhase = 'PRE_START';
+      room.currentSetIndex = 0;
+      const firstSet = orderedSets[0];
+      room.lastActionMessage = firstSet
+        ? `Arena ready! Up first: Set ${firstSet.setNo} (${firstSet.setCode}). Auctioneer to click Start Auction.`
+        : 'Arena ready! Upload players or start the auction.';
+      persistRoomState(room).catch(console.warn);
+      this.notify(code, 'state:sync', room);
+    }
+
+    return { success: true };
+  }
+
+  /**
+   * Auctioneer Stage Control 1: Start Auction (PRE_START -> IN_SET on Set 1, draws first random player)
+   */
   public startAuction(
     roomCode: string,
     requesterId: string,
-    options?: { autoNominate?: boolean; mode?: 'RANDOM' | 'SEQUENTIAL'; set?: string }
-  ): { success: boolean; error?: string } {
-    const room = rooms.get(roomCode.toUpperCase());
+    _options?: { autoNominate?: boolean; mode?: 'RANDOM' | 'SEQUENTIAL'; set?: string }
+  ): { success: boolean; error?: string; player?: Player } {
+    const code = roomCode.toUpperCase();
+    const room = rooms.get(code);
     if (!room) return { success: false, error: 'Room not found' };
 
     const requester = room.users[requesterId];
-    if (!requester || !this.isAuctioneerAuthorized(room, requesterId)) {
+    if ((!requester && !this.isAuctioneerAuthorized(room, requesterId)) || !this.isAuctioneerAuthorized(room, requesterId)) {
       return { success: false, error: 'Only the active Auctioneer can start the live auction' };
     }
 
-    if (room.phase !== 'LOBBY') {
+    if (room.phase === 'COMPLETED' || room.auctionPhase === 'AUCTION_COMPLETE') {
+      return { success: false, error: 'Auction has already concluded' };
+    }
+
+    if (room.phase !== 'LOBBY' && room.auctionPhase && room.auctionPhase !== 'PRE_START') {
       return { success: false, error: 'Auction has already commenced' };
     }
 
-    if (!room.auctioneerId) {
+    if (!room.auctioneerId && requester) {
       room.auctioneerId = requesterId;
       requester.role = 'AUCTIONEER';
       requester.franchiseCode = null;
     }
 
+    const orderedSets = this.syncSetMetadata(room);
     room.phase = 'IDLE';
-    room.lastActionMessage = 'Auction initialized! Click "Next from Pool" to nominate a player.';
-    persistRoomState(room).catch(console.warn);
-    this.notify(roomCode, 'state:sync', room);
+    room.currentSetIndex = 0;
 
-    // Auto-draw first player if any are in pool
-    if (room.allPlayers.length > 0) {
-      this.nominateNextPlayer(roomCode, room.auctioneerId || requesterId, {
-        mode: 'RANDOM',
-        set: options?.set || 'ALL',
-      });
+    if (orderedSets.length === 0 || room.allPlayers.length === 0) {
+      room.auctionPhase = 'PRE_START';
+      room.lastActionMessage = 'No players found in pool. Upload players to start Set 1.';
+      persistRoomState(room).catch(console.warn);
+      this.notify(code, 'state:sync', room);
+      return { success: false, error: 'No players found in auction pool' };
     }
 
-    return { success: true };
+    room.auctionPhase = 'IN_SET';
+    const firstSet = orderedSets[0];
+    room.lastActionMessage = `🚀 Auction Started! Set ${firstSet.setNo} (${firstSet.setCode}) is now LIVE.`;
+
+    persistRoomState(room).catch(console.warn);
+    this.notify(code, 'auction:started', {
+      setIndex: 0,
+      setInfo: firstSet,
+      message: room.lastActionMessage,
+    });
+    this.notify(code, 'state:sync', room);
+
+    const drawRes = this.nominateNextPlayer(code, room.auctioneerId || requesterId, {
+      mode: 'RANDOM',
+    });
+
+    return { success: true, player: drawRes.player };
+  }
+
+  /**
+   * Auctioneer Stage Control 2: Advance from SET_COMPLETE to next set & draw first random player
+   */
+  public startNextSet(
+    roomCode: string,
+    requesterId: string
+  ): { success: boolean; error?: string; player?: Player; setInfo?: AuctionSetInfo } {
+    const code = roomCode.toUpperCase();
+    const room = rooms.get(code);
+    if (!room) return { success: false, error: 'Room not found' };
+
+    if (!this.isAuctioneerAuthorized(room, requesterId)) {
+      return { success: false, error: 'Only the active Auctioneer can start the next set' };
+    }
+
+    if (room.phase === 'COMPLETED') {
+      return { success: false, error: 'Auction has already concluded' };
+    }
+
+    const orderedSets = this.syncSetMetadata(room);
+    if (orderedSets.length === 0) {
+      return { success: false, error: 'No auction sets available' };
+    }
+
+    if (room.activePlayer && (room.phase === 'BIDDING_OPEN' || room.phase === 'RTM_PENDING')) {
+      return { success: false, error: 'Resolve the current player on the block before advancing sets' };
+    }
+
+    // Verify active set has no remaining un-nominated players unless already marked SET_COMPLETE
+    const currentSet = this.getActiveSetInfo(room);
+    if (room.auctionPhase !== 'SET_COMPLETE' && currentSet) {
+      const remaining = this.getRemainingCandidatesInSet(room, currentSet.setCode);
+      if (remaining.length > 0) {
+        return {
+          success: false,
+          error: `Set ${currentSet.setNo} (${currentSet.setCode}) still has ${remaining.length} player(s) remaining`,
+        };
+      }
+    }
+
+    const nextIndex = (room.currentSetIndex ?? 0) + 1;
+    if (nextIndex >= orderedSets.length) {
+      room.auctionPhase = 'AUCTION_COMPLETE';
+      room.phase = 'IDLE';
+      room.activePlayer = null;
+      room.lastActionMessage = '🏆 All sets completed! Click "Conclude & Save Auction" to lock final squads.';
+      persistRoomState(room).catch(console.warn);
+      this.notify(code, 'state:sync', room);
+      return { success: false, error: 'All sets are already complete' };
+    }
+
+    room.currentSetIndex = nextIndex;
+    room.auctionPhase = 'IN_SET';
+    room.phase = 'IDLE';
+    room.activePlayer = null;
+    room.currentBid = 0;
+    room.highestBidderTeam = null;
+    room.highestBidderUserId = null;
+    this.resetLotHandRaises(room);
+
+    const nextSet = orderedSets[nextIndex];
+    room.lastActionMessage = `📢 Advancing to Set ${nextSet.setNo} (${nextSet.setCode}): ${nextSet.label}!`;
+    persistRoomState(room).catch(console.warn);
+
+    this.notify(code, 'auction:next_set', {
+      setIndex: nextIndex,
+      setInfo: nextSet,
+      message: room.lastActionMessage,
+    });
+    this.notify(code, 'state:sync', room);
+
+    const drawRes = this.nominateNextPlayer(code, room.auctioneerId || requesterId, {
+      mode: 'RANDOM',
+    });
+
+    return { success: true, player: drawRes.player, setInfo: nextSet };
   }
 
   /**
@@ -1295,6 +1540,7 @@ export class AuctionEngine {
     }
 
     room.phase = 'COMPLETED';
+    room.auctionPhase = 'AUCTION_COMPLETE';
     room.activePlayer = null;
     room.currentBid = 0;
     room.highestBidderTeam = null;
@@ -1358,30 +1604,43 @@ export class AuctionEngine {
    * Player Nomination
    */
   public nominatePlayer(roomCode: string, playerId: string, auctioneerId: string): { success: boolean; error?: string } {
-    const room = rooms.get(roomCode.toUpperCase());
+    const code = roomCode.toUpperCase();
+    const room = rooms.get(code);
     if (!room) return { success: false, error: 'Room not found' };
 
     if (!this.isAuctioneerAuthorized(room, auctioneerId)) {
       return { success: false, error: 'Only the Auctioneer or Host can nominate a player' };
     }
 
-    if (room.phase === 'COMPLETED') {
+    if (room.phase === 'COMPLETED' || room.auctionPhase === 'AUCTION_COMPLETE') {
       return { success: false, error: 'Auction is completed' };
     }
 
-    // If a player is already on block, defer them to skipped
-    if (room.activePlayer && room.activePlayer.id !== playerId) {
-      const prev = room.activePlayer;
-      prev.status = 'SKIPPED';
-      const pIdx = room.allPlayers.findIndex((p) => p.id === prev.id);
-      if (pIdx !== -1) {
-        room.allPlayers.splice(pIdx, 1);
-        room.allPlayers.push(prev);
-      }
+    const activeSet = this.getActiveSetInfo(room);
+    if (room.auctionPhase === 'PRE_START') {
+      return {
+        success: false,
+        error: activeSet
+          ? `Click "Start Auction (Set ${activeSet.setNo}: ${activeSet.setCode})" first.`
+          : 'Click "Start Auction" first.',
+      };
+    }
+
+    if (room.auctionPhase === 'SET_COMPLETE') {
+      return { success: false, error: 'Current set is complete. Click "Start Next Set" to advance.' };
     }
 
     const player = room.allPlayers.find((p) => p.id === playerId);
     if (!player) return { success: false, error: 'Player not found in catalog' };
+
+    const playerSetCode = normalizeSetCode(player.setCode || player.set);
+    if (activeSet && playerSetCode !== activeSet.setCode) {
+      return {
+        success: false,
+        error: `Set-by-set order enforced: ${player.name} belongs to ${playerSetCode}, active set is Set ${activeSet.setNo} (${activeSet.setCode}).`,
+      };
+    }
+
     if (
       player.status !== 'UPCOMING' &&
       player.status !== 'SKIPPED' &&
@@ -1391,6 +1650,26 @@ export class AuctionEngine {
       return { success: false, error: `Player status is already ${player.status}` };
     }
 
+    // Clear completed SOLD/UNSOLD overlay without altering final status, or defer active bidding lot to SKIPPED
+    if (room.activePlayer && (room.phase === 'SOLD' || room.phase === 'UNSOLD')) {
+      room.activePlayer = null;
+      room.currentBid = 0;
+      room.highestBidderTeam = null;
+      room.highestBidderUserId = null;
+      room.phase = 'IDLE';
+    } else if (room.activePlayer && room.activePlayer.id !== playerId) {
+      const prev = room.activePlayer;
+      if (prev.status === 'NOMINATED') {
+        prev.status = 'SKIPPED';
+      }
+      const pIdx = room.allPlayers.findIndex((p) => p.id === prev.id);
+      if (pIdx !== -1) {
+        room.allPlayers.splice(pIdx, 1);
+        room.allPlayers.push(prev);
+      }
+    }
+
+    room.auctionPhase = 'IN_SET';
     player.status = 'NOMINATED';
     room.activePlayer = player;
     room.phase = 'BIDDING_OPEN';
@@ -1401,44 +1680,100 @@ export class AuctionEngine {
     room.rtmState = null;
     room.timerEndsAt = null; // Manual auctioneer pacing (no countdown timer deadline)
     this.resetLotHandRaises(room);
-    room.lastActionMessage = `Player Nominated: ${player.name} (${player.role}, ${player.country}) at Base Price ₹${(player.basePrice / 100).toFixed(2)} Cr!`;
+    room.lastActionMessage = `[Set ${activeSet?.setNo ?? player.setNo ?? 1}: ${playerSetCode}] Player Nominated: ${player.name} (${player.role}, ${player.country}) at Base Price ₹${(player.basePrice / 100).toFixed(2)} Cr!`;
 
-    persistPoolPlayerStatus(roomCode, player.name, 'ON_BLOCK').catch(console.warn);
+    persistPoolPlayerStatus(code, player.name, 'ON_BLOCK').catch(console.warn);
     persistRoomState(room).catch(console.warn);
 
-    this.notify(roomCode, 'player:nominated', {
+    const payload = {
       player,
+      setInfo: activeSet,
+      setIndex: room.currentSetIndex ?? 0,
       timerEndsAt: null,
       message: room.lastActionMessage,
-    });
-    this.notify(roomCode, 'state:sync', room);
+    };
+    this.notify(code, 'player:nominated', payload);
+    this.notify(code, 'auction:nominated', payload);
+    this.notify(code, 'state:sync', room);
     return { success: true };
   }
 
   /**
-   * Draw Next Player from Pool (Random or Sequential)
+   * Draw Next Random Player Strictly Within Active Set
    */
   public nominateNextPlayer(
     roomCode: string,
     auctioneerId: string,
     options?: { mode?: 'RANDOM' | 'SEQUENTIAL'; set?: string }
   ): { success: boolean; error?: string; player?: Player } {
-    const room = rooms.get(roomCode.toUpperCase());
+    const code = roomCode.toUpperCase();
+    const room = rooms.get(code);
     if (!room) return { success: false, error: 'Room not found' };
 
     if (!this.isAuctioneerAuthorized(room, auctioneerId)) {
       return { success: false, error: 'Only the Auctioneer or Host can nominate a player' };
     }
 
-    if (room.phase === 'COMPLETED') {
+    if (room.phase === 'COMPLETED' || room.auctionPhase === 'AUCTION_COMPLETE') {
       return { success: false, error: 'Auction has officially concluded' };
     }
 
-    // If a player is currently on stage, defer them so we advance immediately
+    const activeSet = this.getActiveSetInfo(room);
+    if (!activeSet) {
+      return { success: false, error: 'No sets found in auction pool' };
+    }
+
+    if (room.auctionPhase === 'PRE_START') {
+      return {
+        success: false,
+        error: `Click "Start Auction (Set ${activeSet.setNo}: ${activeSet.setCode})" to begin.`,
+      };
+    }
+
+    if (room.auctionPhase === 'SET_COMPLETE') {
+      return {
+        success: false,
+        error: `Set ${activeSet.setNo} (${activeSet.setCode}) is complete. Click "Start Next Set" to advance.`,
+      };
+    }
+
+    // If previous player just finished SOLD/UNSOLD (still in 2s overlay), clear stage cleanly without resetting status
+    if (room.activePlayer && (room.phase === 'SOLD' || room.phase === 'UNSOLD')) {
+      room.activePlayer = null;
+      room.currentBid = 0;
+      room.highestBidderTeam = null;
+      room.highestBidderUserId = null;
+      room.phase = 'IDLE';
+    }
+
     const currentId = room.activePlayer?.id;
+    let candidates = this.getRemainingCandidatesInSet(room, activeSet.setCode, currentId);
+
+    if (candidates.length === 0) {
+      if (room.activePlayer) {
+        return {
+          success: false,
+          error: `Final player of Set ${activeSet.setNo} (${activeSet.setCode}) is currently on stage. Hammer SOLD or UNSOLD to finish this set.`,
+        };
+      }
+
+      const status = this.evaluateSetCompletion(room);
+      persistRoomState(room).catch(console.warn);
+      this.notify(code, 'state:sync', room);
+      if (status === 'AUCTION_COMPLETE') {
+        this.notify(code, 'auction:pool_completed', {
+          message: room.lastActionMessage,
+        });
+      }
+      return { success: false, error: room.lastActionMessage };
+    }
+
+    // If a player currently has open bidding on stage and another candidate exists in active set, defer stage player
     if (room.activePlayer) {
       const current = room.activePlayer;
-      current.status = 'SKIPPED';
+      if (current.status === 'NOMINATED') {
+        current.status = 'SKIPPED';
+      }
       const cIdx = room.allPlayers.findIndex((p) => p.id === current.id);
       if (cIdx !== -1) {
         room.allPlayers.splice(cIdx, 1);
@@ -1451,55 +1786,12 @@ export class AuctionEngine {
       room.phase = 'IDLE';
     }
 
-    let candidates = room.allPlayers.filter((p) => p.status === 'UPCOMING' && p.id !== currentId);
-
-    if (options?.set && options.set !== 'ALL') {
-      const setFiltered = candidates.filter(
-        (p) => p.set?.toLowerCase() === options.set?.toLowerCase()
-      );
-      if (setFiltered.length > 0) {
-        candidates = setFiltered;
-      }
-    }
-
-    if (candidates.length === 0) {
-      let skippedCandidates = room.allPlayers.filter(
-        (p) => (p.status === 'SKIPPED' || p.status === 'UNSOLD') && p.id !== currentId
-      );
-      if (options?.set && options.set !== 'ALL') {
-        const setFiltered = skippedCandidates.filter(
-          (p) => p.set?.toLowerCase() === options.set?.toLowerCase()
-        );
-        if (setFiltered.length > 0) {
-          skippedCandidates = setFiltered;
-        }
-      }
-      candidates = skippedCandidates;
-    }
-
-    if (candidates.length === 0) {
-      candidates = room.allPlayers.filter((p) => p.status !== 'SOLD');
-    }
-
-    if (candidates.length === 0) {
-      room.lastActionMessage = 'All players in catalog auctioned. Click End Auction to lock final squads.';
-      this.notify(roomCode, 'auction:pool_completed', {
-        message: 'All players in catalog auctioned. Click End Auction to lock final squads and archive session.',
-      });
-      this.notify(roomCode, 'state:sync', room);
-      return { success: false, error: 'All players in catalog auctioned. Click End Auction to lock final squads.' };
-    }
-
     const isRandom = options?.mode !== 'SEQUENTIAL';
-    let chosen: Player;
-    if (isRandom) {
-      const idx = Math.floor(Math.random() * candidates.length);
-      chosen = candidates[idx];
-    } else {
-      chosen = candidates[0];
-    }
+    const chosen: Player = isRandom
+      ? candidates[Math.floor(Math.random() * candidates.length)]
+      : candidates[0];
 
-    const res = this.nominatePlayer(roomCode, chosen.id, auctioneerId);
+    const res = this.nominatePlayer(code, chosen.id, auctioneerId);
     if (res.success) {
       return { success: true, player: chosen };
     }
@@ -1774,7 +2066,8 @@ export class AuctionEngine {
   }
 
   public hammerUnsold(roomCode: string, auctioneerId: string): { success: boolean; error?: string } {
-    const room = rooms.get(roomCode.toUpperCase());
+    const code = roomCode.toUpperCase();
+    const room = rooms.get(code);
     if (!room) return { success: false, error: 'Room not found' };
 
     if (!this.isAuctioneerAuthorized(room, auctioneerId)) {
@@ -1782,7 +2075,7 @@ export class AuctionEngine {
     }
 
     if (!room.activePlayer) return { success: false, error: 'No active player' };
-    return this.finalizeUnsold(roomCode);
+    return this.finalizeUnsold(code);
   }
 
   public pauseTimer(roomCode: string, auctioneerId: string): { success: boolean; error?: string } {
@@ -1941,16 +2234,28 @@ export class AuctionEngine {
     this.resetLotHandRaises(room);
     room.lastActionMessage = `SOLD! ${player.name} bought by ${winningTeam.name} for ₹${(finalAmount / 100).toFixed(2)} Cr!`;
 
+    const postSetStatus = this.evaluateSetCompletion(room);
+    if (postSetStatus === 'SET_COMPLETE') {
+      const nextSet = room.orderedSets?.[(room.currentSetIndex ?? 0) + 1];
+      room.lastActionMessage = `SOLD! ${player.name} to ${winningTeam.name} (₹${(finalAmount / 100).toFixed(2)} Cr) — Set Complete!${nextSet ? ` Next: Set ${nextSet.setNo} (${nextSet.setCode})` : ''}`;
+    } else if (postSetStatus === 'AUCTION_COMPLETE') {
+      room.lastActionMessage = `SOLD! ${player.name} to ${winningTeam.name} (₹${(finalAmount / 100).toFixed(2)} Cr) — Final Set Complete! Ready to Conclude & Save.`;
+    }
+
     // Persist to PostgreSQL database
     persistSoldPlayer(roomCode, boughtPlayer, winningTeamCode, winningTeam.remainingPurse).catch(console.warn);
     persistRoomState(room).catch(console.warn);
 
-    this.notify(roomCode, 'player:sold', {
+    const soldPayload = {
       player: boughtPlayer,
       winningTeam: winningTeamCode,
       finalAmount,
+      auctionPhase: room.auctionPhase,
+      currentSetIndex: room.currentSetIndex,
       message: room.lastActionMessage,
-    });
+    };
+    this.notify(roomCode, 'player:sold', soldPayload);
+    this.notify(roomCode, 'auction:sold', soldPayload);
     this.notify(roomCode, 'state:sync', room);
 
     setTimeout(() => {
@@ -1961,6 +2266,7 @@ export class AuctionEngine {
         room.highestBidderTeam = null;
         room.highestBidderUserId = null;
         this.resetLotHandRaises(room);
+        this.evaluateSetCompletion(room);
         persistRoomState(room).catch(console.warn);
         this.notify(roomCode, 'state:sync', room);
       }
@@ -1970,7 +2276,8 @@ export class AuctionEngine {
   }
 
   private finalizeUnsold(roomCode: string): { success: boolean; error?: string } {
-    const room = rooms.get(roomCode);
+    const code = roomCode.toUpperCase();
+    const room = rooms.get(code);
     if (!room || !room.activePlayer) {
       return { success: false, error: 'Cannot finalize unsold' };
     }
@@ -1989,14 +2296,26 @@ export class AuctionEngine {
     this.resetLotHandRaises(room);
     room.lastActionMessage = `UNSOLD! No bids placed for ${player.name}.`;
 
-    persistPoolPlayerStatus(roomCode, player.name, 'UNSOLD').catch(console.warn);
+    const postSetStatus = this.evaluateSetCompletion(room);
+    if (postSetStatus === 'SET_COMPLETE') {
+      const nextSet = room.orderedSets?.[(room.currentSetIndex ?? 0) + 1];
+      room.lastActionMessage = `UNSOLD! ${player.name} — Set Complete!${nextSet ? ` Next: Set ${nextSet.setNo} (${nextSet.setCode})` : ''}`;
+    } else if (postSetStatus === 'AUCTION_COMPLETE') {
+      room.lastActionMessage = `UNSOLD! ${player.name} — Final Set Complete! Ready to Conclude & Save.`;
+    }
+
+    persistPoolPlayerStatus(code, player.name, 'UNSOLD').catch(console.warn);
     persistRoomState(room).catch(console.warn);
 
-    this.notify(roomCode, 'player:unsold', {
+    const unsoldPayload = {
       player,
+      auctionPhase: room.auctionPhase,
+      currentSetIndex: room.currentSetIndex,
       message: room.lastActionMessage,
-    });
-    this.notify(roomCode, 'state:sync', room);
+    };
+    this.notify(code, 'player:unsold', unsoldPayload);
+    this.notify(code, 'auction:unsold', unsoldPayload);
+    this.notify(code, 'state:sync', room);
 
     setTimeout(() => {
       if (room.phase === 'UNSOLD') {
@@ -2006,8 +2325,9 @@ export class AuctionEngine {
         room.highestBidderTeam = null;
         room.highestBidderUserId = null;
         this.resetLotHandRaises(room);
+        this.evaluateSetCompletion(room);
         persistRoomState(room).catch(console.warn);
-        this.notify(roomCode, 'state:sync', room);
+        this.notify(code, 'state:sync', room);
       }
     }, 2000);
 
@@ -2119,19 +2439,24 @@ export class AuctionEngine {
 
       // 3. Process AuctionPool
       if (parsed.auctionPool && parsed.auctionPool.length > 0) {
-        const formatted: Player[] = parsed.auctionPool.map((p, idx) => ({
-          id: `pool_${Date.now()}_${idx}_${Math.random().toString(36).slice(2, 6)}`,
-          name: p.name,
-          role: p.role,
-          country: p.country,
-          isOverseas: p.isOverseas,
-          basePrice: p.basePrice,
-          set: p.set,
-          previousTeam: p.previousTeam || null,
-          statsSummary: `Base Price: ₹${(p.basePrice / 100).toFixed(2)} Cr`,
-          status: 'UPCOMING',
-          imageUrl: p.imageUrl,
-        }));
+        const formatted: Player[] = parsed.auctionPool.map((p, idx) => {
+          const meta = resolveSetMetadata((p as any).setCode || p.set, (p as any).setNo);
+          return {
+            id: `pool_${Date.now()}_${idx}_${Math.random().toString(36).slice(2, 6)}`,
+            name: p.name,
+            role: p.role,
+            country: p.country,
+            isOverseas: p.isOverseas,
+            basePrice: p.basePrice,
+            set: meta.setCode,
+            setNo: meta.setNo,
+            setCode: meta.setCode,
+            previousTeam: p.previousTeam || null,
+            statsSummary: `Base Price: ₹${(p.basePrice / 100).toFixed(2)} Cr`,
+            status: 'UPCOMING',
+            imageUrl: p.imageUrl,
+          };
+        });
 
         if (mode === 'REPLACE') {
           const preserved = room.allPlayers.filter(
@@ -2148,6 +2473,11 @@ export class AuctionEngine {
           poolCount = uniqueIncoming.length;
         }
 
+        this.syncSetMetadata(room);
+        if (room.phase === 'LOBBY') {
+          room.auctionPhase = 'PRE_START';
+          room.currentSetIndex = 0;
+        }
         persistAuctionPool(roomCode, formatted, mode).catch(console.warn);
       }
 
@@ -2184,11 +2514,17 @@ export class AuctionEngine {
       return { success: false, error: 'No valid players found in upload' };
     }
 
-    const formattedPlayers: Player[] = playersData.map((p, idx) => ({
-      ...p,
-      id: `upl_${Date.now()}_${idx}_${Math.random().toString(36).slice(2, 6)}`,
-      status: 'UPCOMING',
-    }));
+    const formattedPlayers: Player[] = playersData.map((p, idx) => {
+      const meta = resolveSetMetadata(p.setCode || p.set, p.setNo);
+      return {
+        ...p,
+        set: meta.setCode,
+        setNo: meta.setNo,
+        setCode: meta.setCode,
+        id: `upl_${Date.now()}_${idx}_${Math.random().toString(36).slice(2, 6)}`,
+        status: 'UPCOMING',
+      };
+    });
 
     if (mode === 'REPLACE') {
       const preservedPlayers = room.allPlayers.filter(
@@ -2201,6 +2537,12 @@ export class AuctionEngine {
       const existingNames = new Set(room.allPlayers.map((p) => p.name.trim().toLowerCase()));
       const uniqueIncoming = formattedPlayers.filter((p) => !existingNames.has(p.name.trim().toLowerCase()));
       room.allPlayers = [...room.allPlayers, ...uniqueIncoming];
+    }
+
+    this.syncSetMetadata(room);
+    if (room.phase === 'LOBBY') {
+      room.auctionPhase = 'PRE_START';
+      room.currentSetIndex = 0;
     }
 
     room.lastActionMessage = `Player pool updated: ${formattedPlayers.length} players loaded (${mode.toLowerCase()} mode).`;
@@ -2353,14 +2695,19 @@ export class AuctionEngine {
       return { success: false, error: 'Only the active Auctioneer can add custom players' };
     }
 
+    const meta = resolveSetMetadata(playerData.setCode || playerData.set, playerData.setNo);
     const newPlayer: Player = {
       ...playerData,
+      set: meta.setCode,
+      setNo: meta.setNo,
+      setCode: meta.setCode,
       id: `custom_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
       status: 'UPCOMING',
       isCustom: true,
     };
 
     room.allPlayers.unshift(newPlayer);
+    this.syncSetMetadata(room);
     persistAuctionPool(roomCode, [newPlayer], 'APPEND').catch(console.warn);
     persistRoomState(room).catch(console.warn);
 

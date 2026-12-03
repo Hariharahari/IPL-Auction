@@ -101,11 +101,13 @@ interface AuctionStoreState {
   transferGavel: (targetUserId: string) => Promise<{ success: boolean; error?: string }>;
   leaveAuction: () => Promise<{ success: boolean }>;
   setCaptain: (targetUserId: string) => Promise<{ success: boolean; error?: string }>;
+  enterArena: () => Promise<{ success: boolean; error?: string }>;
   startAuction: (options?: {
     autoNominate?: boolean;
     mode?: 'RANDOM' | 'SEQUENTIAL';
     set?: string;
-  }) => Promise<{ success: boolean; error?: string }>;
+  }) => Promise<{ success: boolean; error?: string; player?: Player }>;
+  startNextSet: () => Promise<{ success: boolean; error?: string; player?: Player }>;
   endAuction: (options?: { confirmed?: boolean }) => Promise<{ success: boolean; error?: string }>;
   nominatePlayer: (playerId: string) => Promise<{ success: boolean; error?: string }>;
   nominateNext: (options?: {
@@ -412,6 +414,8 @@ export const useAuctionStore = create<AuctionStoreState>((set, get) => {
       socket.off('player:unsold');
       socket.off('auction:unsold');
       socket.off('teams:updated');
+      socket.off('auction:started');
+      socket.off('auction:next_set');
       socket.off('auction:ended');
       socket.off('auctioneer:transferred');
       socket.off('battlefield:updated');
@@ -662,20 +666,61 @@ export const useAuctionStore = create<AuctionStoreState>((set, get) => {
       socket.on('bid:accepted', handleBid);
       socket.on('auction:bid', handleBid);
 
-      // Player Nominated Event
-      const handleNominated = (payload: { player?: Player; message?: string }) => {
-        const nominatedPlayer = payload?.player;
-        if (!nominatedPlayer) return;
+      // Auction Started & Next Set Events
+      socket.on('auction:started', (payload: { setIndex?: number; setInfo?: any; message?: string }) => {
         set((state) => {
           if (!state.room) return {};
           return {
             room: {
               ...state.room,
+              phase: state.room.phase === 'LOBBY' ? 'IDLE' : state.room.phase,
+              auctionPhase: 'IN_SET',
+              currentSetIndex: payload?.setIndex ?? 0,
+              lastActionMessage: payload?.message || state.room.lastActionMessage,
+            },
+          };
+        });
+      });
+
+      socket.on('auction:next_set', (payload: { setIndex?: number; setInfo?: any; message?: string }) => {
+        set((state) => {
+          if (!state.room) return {};
+          return {
+            room: {
+              ...state.room,
+              phase: 'IDLE',
+              auctionPhase: 'IN_SET',
+              currentSetIndex: payload?.setIndex ?? ((state.room.currentSetIndex ?? 0) + 1),
+              activePlayer: null,
+              currentBid: 0,
+              highestBidderTeam: null,
+              highestBidderUserId: null,
+              lastActionMessage: payload?.message || state.room.lastActionMessage,
+            },
+          };
+        });
+      });
+
+      // Player Nominated Event
+      const handleNominated = (payload: { player?: Player; setIndex?: number; message?: string }) => {
+        const nominatedPlayer = payload?.player;
+        if (!nominatedPlayer) return;
+        set((state) => {
+          if (!state.room) return {};
+          const updatedPlayers = (state.room.allPlayers || []).map((p) =>
+            p.id === nominatedPlayer.id ? { ...p, status: 'NOMINATED' as const } : p
+          );
+          return {
+            room: {
+              ...state.room,
+              allPlayers: updatedPlayers,
               activePlayer: nominatedPlayer,
               currentBid: 0,
               highestBidderTeam: null,
               highestBidderUserId: null,
               phase: 'BIDDING_OPEN',
+              auctionPhase: 'IN_SET',
+              ...(typeof payload?.setIndex === 'number' ? { currentSetIndex: payload.setIndex } : {}),
               lastActionMessage: payload.message || `On the block: ${nominatedPlayer.name} (${nominatedPlayer.role})`,
             },
           };
@@ -689,6 +734,8 @@ export const useAuctionStore = create<AuctionStoreState>((set, get) => {
         player: BoughtPlayer;
         winningTeam: FranchiseCode;
         finalAmount: number;
+        auctionPhase?: any;
+        currentSetIndex?: number;
         message?: string;
       }) => {
         set((state) => {
@@ -697,6 +744,9 @@ export const useAuctionStore = create<AuctionStoreState>((set, get) => {
             payload.player,
             ...(state.room.soldHistory || []).filter((p) => p.id !== payload.player.id),
           ];
+          const updatedPlayers = (state.room.allPlayers || []).map((p) =>
+            p.id === payload.player.id ? payload.player : p
+          );
           const teams = { ...state.room.teams };
           if (payload.winningTeam && teams[payload.winningTeam]) {
             const team = teams[payload.winningTeam];
@@ -718,8 +768,11 @@ export const useAuctionStore = create<AuctionStoreState>((set, get) => {
             room: {
               ...state.room,
               phase: 'SOLD',
+              allPlayers: updatedPlayers,
               soldHistory,
               teams,
+              ...(payload.auctionPhase ? { auctionPhase: payload.auctionPhase } : {}),
+              ...(typeof payload.currentSetIndex === 'number' ? { currentSetIndex: payload.currentSetIndex } : {}),
               lastActionMessage: payload.message || `SOLD to ${payload.winningTeam} for ₹${payload.finalAmount}L!`,
             },
           };
@@ -744,18 +797,29 @@ export const useAuctionStore = create<AuctionStoreState>((set, get) => {
       socket.on('auction:sold', handleSold);
 
       // Player Unsold Event with Incremental Write-Through
-      const handleUnsold = (payload: { player: Player; message?: string }) => {
+      const handleUnsold = (payload: {
+        player: Player;
+        auctionPhase?: any;
+        currentSetIndex?: number;
+        message?: string;
+      }) => {
         set((state) => {
           if (!state.room) return {};
           const unsoldHistory = [
             payload.player,
             ...(state.room.unsoldHistory || []).filter((p) => p.id !== payload.player.id),
           ];
+          const updatedPlayers = (state.room.allPlayers || []).map((p) =>
+            p.id === payload.player.id ? payload.player : p
+          );
           return {
             room: {
               ...state.room,
               phase: 'UNSOLD',
+              allPlayers: updatedPlayers,
               unsoldHistory,
+              ...(payload.auctionPhase ? { auctionPhase: payload.auctionPhase } : {}),
+              ...(typeof payload.currentSetIndex === 'number' ? { currentSetIndex: payload.currentSetIndex } : {}),
               lastActionMessage: payload.message || `UNSOLD! No bids for ${payload.player.name}.`,
             },
           };
@@ -1116,6 +1180,35 @@ export const useAuctionStore = create<AuctionStoreState>((set, get) => {
       });
     },
 
+    enterArena: async () => {
+      const socket = getSocket();
+      const { roomCode, userId } = get();
+      if (!roomCode) return { success: false, error: 'No active room' };
+
+      try {
+        const user = getStoredUser();
+        const isSolo = roomCode.startsWith('SOLO');
+        await fetch('/api/auctions/session', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            roomCode,
+            mode: isSolo ? 'SOLO' : 'MULTIPLAYER',
+            hostEmail: user.userEmail || null,
+            hostName: user.userName || 'Auctioneer',
+          }),
+        }).catch(console.warn);
+      } catch {}
+
+      return new Promise((resolve) => {
+        socket.emit(
+          'auction:enter_arena',
+          { roomCode, requesterId: userId },
+          (res: { success: boolean; error?: string }) => resolve(res)
+        );
+      });
+    },
+
     startAuction: async (options?: {
       autoNominate?: boolean;
       mode?: 'RANDOM' | 'SEQUENTIAL';
@@ -1145,7 +1238,21 @@ export const useAuctionStore = create<AuctionStoreState>((set, get) => {
         socket.emit(
           'auction:start',
           { roomCode, requesterId: userId, ...options },
-          (res: { success: boolean; error?: string }) => resolve(res)
+          (res: { success: boolean; error?: string; player?: Player }) => resolve(res)
+        );
+      });
+    },
+
+    startNextSet: async () => {
+      const socket = getSocket();
+      const { roomCode, userId } = get();
+      if (!roomCode) return { success: false, error: 'No active room' };
+
+      return new Promise((resolve) => {
+        socket.emit(
+          'auction:next_set',
+          { roomCode, requesterId: userId },
+          (res: { success: boolean; error?: string; player?: Player }) => resolve(res)
         );
       });
     },

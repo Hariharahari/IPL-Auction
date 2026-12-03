@@ -309,7 +309,19 @@ export function setupSocketHandler(io: SocketIOServer) {
       }
     );
 
-    // 5. Start Auction
+    // 5. Enter Arena from Lobby (lands at PRE_START without starting Set 1 yet)
+    socket.on(
+      'auction:enter_arena',
+      (
+        data: { roomCode: string; requesterId: string },
+        callback?: (res: { success: boolean; error?: string }) => void
+      ) => {
+        const res = engine.enterArena(data.roomCode, data.requesterId);
+        if (callback) callback(res);
+      }
+    );
+
+    // 5a. Start Auction (PRE_START -> IN_SET on Set 1, draws first random player)
     socket.on(
       'auction:start',
       (
@@ -320,13 +332,26 @@ export function setupSocketHandler(io: SocketIOServer) {
           mode?: 'RANDOM' | 'SEQUENTIAL';
           set?: string;
         },
-        callback?: (res: { success: boolean; error?: string }) => void
+        callback?: (res: { success: boolean; error?: string; player?: Player }) => void
       ) => {
         const res = engine.startAuction(data.roomCode, data.requesterId, {
           autoNominate: data.autoNominate,
           mode: data.mode,
           set: data.set,
         });
+        if (callback) callback(res);
+      }
+    );
+
+    // 5b. Start Next Set (SET_COMPLETE -> IN_SET on Set X+1, draws first random player)
+    socket.on(
+      'auction:next_set',
+      (
+        data: { roomCode: string; requesterId?: string; auctioneerId?: string },
+        callback?: (res: { success: boolean; error?: string; player?: Player }) => void
+      ) => {
+        const actorId = data.requesterId || data.auctioneerId || '';
+        const res = engine.startNextSet(data.roomCode, actorId);
         if (callback) callback(res);
       }
     );
@@ -368,25 +393,26 @@ export function setupSocketHandler(io: SocketIOServer) {
       }
     );
 
-    // 6b. Automatically Nominate Next Player (Random Draw or Sequential from pool/set)
-    socket.on(
-      'auction:nominateNext',
-      (
-        data: {
-          roomCode: string;
-          auctioneerId: string;
-          mode?: 'RANDOM' | 'SEQUENTIAL';
-          set?: string;
-        },
-        callback?: (res: { success: boolean; error?: string; player?: Player }) => void
-      ) => {
-        const res = engine.nominateNextPlayer(data.roomCode, data.auctioneerId, {
-          mode: data.mode,
-          set: data.set,
-        });
-        if (callback) callback(res);
-      }
-    );
+    // 6b. Automatically Nominate Next Player (Random Draw strictly inside active Set)
+    const handleNominateNext = (
+      data: {
+        roomCode: string;
+        auctioneerId?: string;
+        requesterId?: string;
+        mode?: 'RANDOM' | 'SEQUENTIAL';
+        set?: string;
+      },
+      callback?: (res: { success: boolean; error?: string; player?: Player }) => void
+    ) => {
+      const actorId = data.auctioneerId || data.requesterId || '';
+      const res = engine.nominateNextPlayer(data.roomCode, actorId, {
+        mode: data.mode,
+        set: data.set,
+      });
+      if (callback) callback(res);
+    };
+    socket.on('auction:nominateNext', handleNominateNext);
+    socket.on('auction:nominate_next', handleNominateNext);
 
     // 6c. Skip Player (Active on Block or from Queue)
     socket.on(
@@ -424,37 +450,38 @@ export function setupSocketHandler(io: SocketIOServer) {
     );
 
     // 8. Auctioneer Hammer Controls
-    socket.on(
-      'auction:hammerSold',
-      (
-        data: {
-          roomCode: string;
-          auctioneerId: string;
-          winningTeam?: FranchiseCode;
-          finalPrice?: number;
-        },
-        callback?: (res: { success: boolean; error?: string }) => void
-      ) => {
-        const res = engine.hammerSold(
-          data.roomCode,
-          data.auctioneerId,
-          data.winningTeam,
-          data.finalPrice
-        );
-        if (callback) callback(res);
-      }
-    );
+    const handleHammerSold = (
+      data: {
+        roomCode: string;
+        auctioneerId?: string;
+        requesterId?: string;
+        winningTeam?: FranchiseCode;
+        finalPrice?: number;
+      },
+      callback?: (res: { success: boolean; error?: string }) => void
+    ) => {
+      const actorId = data.auctioneerId || data.requesterId || '';
+      const res = engine.hammerSold(
+        data.roomCode,
+        actorId,
+        data.winningTeam,
+        data.finalPrice
+      );
+      if (callback) callback(res);
+    };
+    socket.on('auction:hammerSold', handleHammerSold);
+    socket.on('auction:sold', handleHammerSold);
 
-    socket.on(
-      'auction:hammerUnsold',
-      (
-        data: { roomCode: string; auctioneerId: string },
-        callback?: (res: { success: boolean; error?: string }) => void
-      ) => {
-        const res = engine.hammerUnsold(data.roomCode, data.auctioneerId);
-        if (callback) callback(res);
-      }
-    );
+    const handleHammerUnsold = (
+      data: { roomCode: string; auctioneerId?: string; requesterId?: string },
+      callback?: (res: { success: boolean; error?: string }) => void
+    ) => {
+      const actorId = data.auctioneerId || data.requesterId || '';
+      const res = engine.hammerUnsold(data.roomCode, actorId);
+      if (callback) callback(res);
+    };
+    socket.on('auction:hammerUnsold', handleHammerUnsold);
+    socket.on('auction:unsold', handleHammerUnsold);
 
     socket.on(
       'auction:pauseTimer',

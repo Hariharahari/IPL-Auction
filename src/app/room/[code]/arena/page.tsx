@@ -43,6 +43,7 @@ import { FRANCHISES, FRANCHISE_LIST } from '@/data/franchises';
 import { FranchiseCode } from '@/types/auction';
 import { FranchiseLogo } from '@/components/common/FranchiseLogo';
 import { livekitClient, useLiveKitActiveSpeakers } from '@/lib/livekitClient';
+import { getOrderedSetsForPool, normalizeSetCode } from '@/lib/setUtils';
 import { getStoredUser } from '@/lib/utils';
 import { isSfxMuted, toggleSfxMuted, getSharedAudioContext } from '@/lib/auctionSounds';
 import { AudioEqualizer } from '@/components/common/AudioEqualizer';
@@ -443,6 +444,24 @@ export default function AuctionArenaPage() {
   const activePlayer = room?.activePlayer;
   const totalUnread = (unreadGlobalCount || 0) + (unreadTeamCount || 0);
 
+  // Set progression telemetry for the top broadcast bar
+  const orderedSets =
+    room?.orderedSets && room.orderedSets.length > 0
+      ? room.orderedSets
+      : getOrderedSetsForPool(room?.allPlayers || []);
+  const currentSetIdx = Math.max(0, Math.min(room?.currentSetIndex ?? 0, Math.max(0, orderedSets.length - 1)));
+  const activeSetInfo = orderedSets[currentSetIdx] || null;
+  const playersInActiveSet = activeSetInfo
+    ? (room?.allPlayers || []).filter(
+        (p) => normalizeSetCode(p.setCode || p.set) === activeSetInfo.setCode
+      )
+    : [];
+  const activeSetTotal = playersInActiveSet.length;
+  const activeSetRemaining = playersInActiveSet.filter(
+    (p) => p.status !== 'SOLD' && p.status !== 'UNSOLD'
+  ).length;
+  const effectiveAuctionPhase = room?.auctionPhase || (activePlayer ? 'IN_SET' : 'PRE_START');
+
   // Authoritative Hydration Guard: Do not render interactive controls before authoritative state hydrates
   if (!isMounted || !hasHydratedRoom || !room) {
     return (
@@ -506,12 +525,44 @@ export default function AuctionArenaPage() {
             </span>
           </div>
 
-          {/* Current Set Ribbon (Replaces 'Set: Idle' with 'ON DECK') */}
-          <div className="hidden sm:flex items-center gap-1.5 bg-[#050922] border border-white/10 px-2.5 py-1 rounded-lg text-xs font-display shrink-0">
-            <span className="text-slate-400 uppercase tracking-wider text-[11px] font-bold">STAGE:</span>
-            <strong className="text-amber-400 tracking-wide uppercase font-extrabold">
-              {activePlayer ? `${activePlayer.set} SET` : 'ON DECK'}
-            </strong>
+          {/* Current Set Progression Pill */}
+          <div className="hidden sm:flex items-center gap-1.5 bg-[#050922] border border-amber-500/30 px-2.5 py-1 rounded-lg text-xs font-display shrink-0 shadow-sm">
+            {activeSetInfo ? (
+              effectiveAuctionPhase === 'PRE_START' ? (
+                <>
+                  <span className="text-slate-400 uppercase tracking-wider text-[11px] font-bold">UP FIRST:</span>
+                  <strong className="text-amber-400 tracking-wide uppercase font-extrabold">
+                    SET {currentSetIdx + 1}/{orderedSets.length}: {activeSetInfo.setCode}
+                  </strong>
+                </>
+              ) : effectiveAuctionPhase === 'SET_COMPLETE' ? (
+                <>
+                  <span className="w-2 h-2 rounded-full bg-emerald-400" />
+                  <strong className="text-emerald-300 tracking-wide uppercase font-extrabold">
+                    SET {currentSetIdx + 1}/{orderedSets.length}: {activeSetInfo.setCode} • COMPLETE
+                  </strong>
+                </>
+              ) : effectiveAuctionPhase === 'AUCTION_COMPLETE' || room?.phase === 'COMPLETED' ? (
+                <strong className="text-amber-400 tracking-wide uppercase font-extrabold">
+                  ALL {orderedSets.length} SETS COMPLETE
+                </strong>
+              ) : (
+                <>
+                  <strong className="text-amber-400 tracking-wide uppercase font-extrabold">
+                    SET {currentSetIdx + 1}/{orderedSets.length}: {activeSetInfo.setCode}
+                  </strong>
+                  <span className="text-slate-500 font-bold">•</span>
+                  <span className="text-emerald-300 font-bold uppercase tabular-nums">
+                    {activeSetRemaining} OF {activeSetTotal} REMAINING
+                  </span>
+                </>
+              )
+            ) : (
+              <>
+                <span className="text-slate-400 uppercase tracking-wider text-[11px] font-bold">STAGE:</span>
+                <strong className="text-amber-400 tracking-wide uppercase font-extrabold">ON DECK</strong>
+              </>
+            )}
           </div>
         </div>
 
@@ -717,6 +768,7 @@ export default function AuctionArenaPage() {
             <HeroPlayerStage
               onOpenCatalog={() => setIsCatalogOpen(true)}
               onOpenCustomPlayer={() => setIsCustomOpen(true)}
+              onConcludeAuction={() => setIsEndConfirmOpen(true)}
             />
           </div>
 
@@ -749,6 +801,7 @@ export default function AuctionArenaPage() {
         onOpenAwardModal={() => setIsAwardModalOpen(true)}
         onOpenCatalog={() => setIsCatalogOpen(true)}
         onOpenCustomPlayer={() => setIsCustomOpen(true)}
+        onConcludeAuction={() => setIsEndConfirmOpen(true)}
       />
 
       {/* 4. SLIDE-OVER DRAWERS */}

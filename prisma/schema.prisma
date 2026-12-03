@@ -8,15 +8,17 @@ datasource db {
 }
 
 model Room {
-  id            String             @id @default(uuid())
-  code          String             @unique
-  hostId        String
-  auctioneerId  String?
-  status        String             @default("LOBBY") // LOBBY | ACTIVE | PAUSED | COMPLETED
-  configJson    String             @default("{}")
-  liveStateJson String             @default("{}")
-  createdAt     DateTime           @default(now())
-  updatedAt     DateTime           @updatedAt
+  id              String             @id @default(uuid())
+  code            String             @unique
+  hostId          String
+  auctioneerId    String?
+  status          String             @default("LOBBY") // LOBBY | ACTIVE | PAUSED | COMPLETED
+  auctionPhase    String             @default("PRE_START") // PRE_START | IN_SET | SET_COMPLETE | AUCTION_COMPLETE
+  currentSetIndex Int                @default(0)
+  configJson      String             @default("{}")
+  liveStateJson   String             @default("{}")
+  createdAt       DateTime           @default(now())
+  updatedAt       DateTime           @updatedAt
 
   members       RoomMember[]
   teams         FranchiseTeam[]
@@ -88,6 +90,8 @@ model AuctionPoolPlayer {
   isOverseas      Boolean   @default(false)
   basePrice       Float     @default(20) // In Lakhs
   set             String    @default("Accelerated")
+  setNo           Int       @default(1)
+  setCode         String    @default("BA1")
   previousTeam    String?
   imageUrl        String?
   status          String    @default("PENDING") // PENDING | ON_BLOCK | SOLD | UNSOLD
