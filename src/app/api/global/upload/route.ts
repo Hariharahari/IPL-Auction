@@ -6,12 +6,13 @@ import {
 } from '@/server/globalMasterStore';
 import { isAdmin, SUPER_ADMIN_EMAIL } from '@/server/scheduleService';
 import { auctionEngine } from '@/server/auctionEngine';
+import { persistAuctionPool, persistRoomState } from '@/server/dbService';
 import { resolveSetMetadata } from '@/lib/setUtils';
 
 export async function POST(req: NextRequest) {
   try {
     const body = await req.json();
-    const { target, mode = 'REPLACE', players, adminEmail } = body;
+    const { target, mode = 'REPLACE', players, adminEmail, roomCode } = body;
 
     // Optional admin security check (allow during initial onboarding or verify email)
     if (adminEmail && !isAdmin(adminEmail)) {
@@ -67,15 +68,17 @@ export async function POST(req: NextRequest) {
     } else if (target === 'AUCTION_POOL') {
       result = updateGlobalAuctionPool(players, mode);
 
-      // If active rooms exist, propagate the update
+      // Propagate immediately to active rooms and await transactional DB write before responding
+      let syncedTargetRoom = false;
+      const targetCodeUpper = typeof roomCode === 'string' && roomCode.trim() ? roomCode.trim().toUpperCase() : null;
       try {
         const rooms = auctionEngine.getActiveRooms();
         for (const room of rooms) {
-          const c = room.roomCode || room.code;
+          const c = (room.roomCode || room.code || '').toUpperCase();
           if (!c) continue;
-          auctionEngine.uploadPlayerPool(
+          const res = auctionEngine.uploadPlayerPool(
             c,
-            room.hostId || 'admin',
+            room.auctioneerId || room.hostId || 'admin',
             players.map((p, idx) => {
               const resolved = resolveSetMetadata(p.setCode || p.set, p.setNo, idx + 1);
               return {
@@ -97,6 +100,16 @@ export async function POST(req: NextRequest) {
             }),
             mode
           );
+          if (res.success) {
+            if (targetCodeUpper && c === targetCodeUpper) {
+              syncedTargetRoom = true;
+            }
+            const updatedRoom = auctionEngine.getRoom(c);
+            if (updatedRoom) {
+              await persistAuctionPool(c, updatedRoom.allPlayers, mode).catch(console.warn);
+              await persistRoomState(updatedRoom).catch(console.warn);
+            }
+          }
         }
       } catch (e) {
         console.warn('Error syncing running rooms with global auction pool', e);
@@ -107,6 +120,7 @@ export async function POST(req: NextRequest) {
         target: 'AUCTION_POOL',
         count: players.length,
         totalPool: result.auctionPool.length,
+        syncedRoom: syncedTargetRoom,
         message: `Successfully updated server auction pool (${players.length} players ${mode === 'REPLACE' ? 'replaced' : 'appended'}).`,
       });
     } else {

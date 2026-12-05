@@ -137,6 +137,25 @@ export async function persistRoomState(room: AuctionRoomState): Promise<void> {
       auctionPhase: isCompletedDb ? 'AUCTION_COMPLETE' : room.auctionPhase || 'PRE_START',
       currentSetIndex: room.currentSetIndex || 0,
       poolMode: room.poolMode || 'FULL',
+      poolRevision: Date.now(),
+      poolSnapshot: (room.allPlayers || []).map((p) => ({
+        id: p.id,
+        name: p.name,
+        role: p.role,
+        country: p.country,
+        isOverseas: p.isOverseas,
+        basePrice: p.basePrice,
+        set: p.set,
+        setNo: p.setNo,
+        setCode: p.setCode,
+        cappedStatus: p.cappedStatus,
+        isShortlisted: !!p.isShortlisted,
+        previousTeam: p.previousTeam || null,
+        status: p.status,
+        soldTo: p.soldTo || null,
+        soldAmount: p.soldAmount || null,
+        imageUrl: p.imageUrl || undefined,
+      })),
       shortlistedNames: (room.allPlayers || [])
         .filter((p) => p.isShortlisted)
         .map((p) => p.name.trim().toLowerCase()),
@@ -331,49 +350,55 @@ export async function persistAuctionPool(
     const dbRoom = await client.room.findUnique({ where: { code: roomCode } });
     if (!dbRoom) return;
 
-    if (mode === 'REPLACE') {
-      // Delete existing non-sold pool players
-      await client.auctionPoolPlayer.deleteMany({
-        where: {
-          roomId: dbRoom.id,
-          status: { notIn: ['SOLD'] },
-        },
-      });
-    }
+    const mappedWithSetCols = players.map((p, idx) => {
+      const resolved = resolveSetMetadata(p.setCode || p.set, p.setNo, idx + 1);
+      return {
+        roomId: dbRoom.id,
+        name: p.name,
+        role: p.role,
+        country: p.country,
+        isOverseas: p.isOverseas,
+        basePrice: p.basePrice,
+        set: resolved.setCode,
+        setNo: resolved.setNo,
+        setCode: resolved.setCode,
+        isShortlisted: !!p.isShortlisted,
+        previousTeam: p.previousTeam || null,
+        imageUrl: p.imageUrl || null,
+        status: p.status === 'SOLD' ? ('SOLD' as const) : ('PENDING' as const),
+        nominationOrder: idx + 1,
+      };
+    });
 
-    if (players.length > 0) {
-      const mappedWithSetCols = players.map((p, idx) => {
-        const resolved = resolveSetMetadata(p.setCode || p.set, p.setNo, idx + 1);
-        return {
-          roomId: dbRoom.id,
-          name: p.name,
-          role: p.role,
-          country: p.country,
-          isOverseas: p.isOverseas,
-          basePrice: p.basePrice,
-          set: resolved.setCode,
-          setNo: resolved.setNo,
-          setCode: resolved.setCode,
-          isShortlisted: !!p.isShortlisted,
-          previousTeam: p.previousTeam || null,
-          imageUrl: p.imageUrl || null,
-          status: p.status === 'SOLD' ? ('SOLD' as const) : ('PENDING' as const),
-          nominationOrder: idx + 1,
-        };
+    try {
+      await client.$transaction(async (tx) => {
+        if (mode === 'REPLACE') {
+          await tx.auctionPoolPlayer.deleteMany({
+            where: { roomId: dbRoom.id },
+          });
+        }
+        if (mappedWithSetCols.length > 0) {
+          await tx.auctionPoolPlayer.createMany({
+            data: mappedWithSetCols,
+            skipDuplicates: true,
+          });
+        }
       });
-
-      try {
-        await client.auctionPoolPlayer.createMany({
-          data: mappedWithSetCols,
-          skipDuplicates: true,
-        });
-      } catch {
-        // Fallback when PostgreSQL schema hasn't run prisma db push for setNo/setCode/isShortlisted columns yet
-        await client.auctionPoolPlayer.createMany({
-          data: mappedWithSetCols.map(({ setNo: _sn, setCode: _sc, isShortlisted: _is, ...rest }) => rest),
-          skipDuplicates: true,
-        });
-      }
+    } catch {
+      // Fallback when PostgreSQL schema hasn't run prisma db push for setNo/setCode/isShortlisted columns yet
+      await client.$transaction(async (tx) => {
+        if (mode === 'REPLACE') {
+          await tx.auctionPoolPlayer.deleteMany({
+            where: { roomId: dbRoom.id },
+          });
+        }
+        if (mappedWithSetCols.length > 0) {
+          await tx.auctionPoolPlayer.createMany({
+            data: mappedWithSetCols.map(({ setNo: _sn, setCode: _sc, isShortlisted: _is, ...rest }) => rest),
+            skipDuplicates: true,
+          });
+        }
+      });
     }
   }, undefined);
 }
@@ -708,9 +733,9 @@ export async function rehydrateRoomFromDb(roomCode: string): Promise<AuctionRoom
         : []
     );
 
-    // Reconstruct catalog of all players
+    // Reconstruct catalog of all players (prefer latest liveState.poolSnapshot if DB pool lags or differs)
     const activePlayerNameLower = liveState.activePlayer?.name?.trim()?.toLowerCase();
-    const allPlayers: Player[] = dbRoom.poolPlayers.map((pp, idx) => {
+    const dbMappedPlayers: Player[] = dbRoom.poolPlayers.map((pp, idx) => {
       const resolved = resolveSetMetadata(pp.setCode || pp.set, pp.setNo, idx + 1);
       const dbShortlisted = Boolean((pp as any).isShortlisted);
       const isShortlisted = dbShortlisted || shortlistedSet.has(pp.name.trim().toLowerCase());
@@ -740,6 +765,31 @@ export async function rehydrateRoomFromDb(roomCode: string): Promise<AuctionRoom
         imageUrl: pp.imageUrl || undefined,
       };
     });
+
+    const snapshotPlayers: Player[] = Array.isArray(liveState.poolSnapshot)
+      ? liveState.poolSnapshot.map((sp: any, idx: number) => {
+          const resolved = resolveSetMetadata(sp.setCode || sp.set, sp.setNo, idx + 1);
+          const isShortlisted =
+            Boolean(sp.isShortlisted) || shortlistedSet.has(String(sp.name || '').trim().toLowerCase());
+          return {
+            ...ensurePlayerSetMetadata(sp, idx + 1),
+            id: sp.id || `snap_${idx}`,
+            statsSummary: `Base Price ₹${((sp.basePrice || 30) / 100).toFixed(2)} Cr`,
+            set: sp.set || resolved.setCode,
+            setNo: sp.setNo || resolved.setNo,
+            setCode: sp.setCode || resolved.setCode,
+            isShortlisted,
+          } as Player;
+        })
+      : [];
+
+    const allPlayers: Player[] =
+      snapshotPlayers.length > 0 &&
+      (dbMappedPlayers.length === 0 || snapshotPlayers.length !== dbMappedPlayers.length)
+        ? snapshotPlayers
+        : dbMappedPlayers.length > 0
+        ? dbMappedPlayers
+        : snapshotPlayers;
 
     const isCompleted =
       dbRoom.status === 'COMPLETED' ||

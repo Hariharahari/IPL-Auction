@@ -22,8 +22,6 @@ import { formatIndianCurrency } from '@/lib/utils';
 import { FranchiseLogo } from '@/components/common/FranchiseLogo';
 import { getFranchiseTheme, BroadcastCricketSilhouette } from '@/lib/franchiseThemes';
 import { getOrderedSetsForPool, normalizeSetCode, formatSetLabel } from '@/lib/setUtils';
-import { LaunchPoolModeModal } from './LaunchPoolModeModal';
-import { AuctionPoolMode } from '@/types/auction';
 import {
   playGavelHammer,
 } from '@/lib/auctionSounds';
@@ -32,18 +30,12 @@ interface HeroPlayerStageProps {
   onOpenCatalog?: () => void;
   onOpenCustomPlayer?: () => void;
   onConcludeAuction?: () => void;
-  onOpenPoolDrawer?: () => void;
-  isLaunchModeModalOpen?: boolean;
-  setIsLaunchModeModalOpen?: (open: boolean) => void;
 }
 
 export const HeroPlayerStage: React.FC<HeroPlayerStageProps> = ({
   onOpenCatalog,
   onOpenCustomPlayer,
   onConcludeAuction,
-  onOpenPoolDrawer,
-  isLaunchModeModalOpen: externalLaunchOpen,
-  setIsLaunchModeModalOpen: setExternalLaunchOpen,
 }) => {
   const { room, userId, startAuction, startNextSet, nominateNext } = useAuctionStore();
 
@@ -53,9 +45,6 @@ export const HeroPlayerStage: React.FC<HeroPlayerStageProps> = ({
   const [isDrawing, setIsDrawing] = useState(false);
   const [stageError, setStageError] = useState<string | null>(null);
   const [isMounted, setIsMounted] = useState(false);
-  const [internalLaunchOpen, setInternalLaunchOpen] = useState(false);
-  const isLaunchModeModalOpen = externalLaunchOpen ?? internalLaunchOpen;
-  const setIsLaunchModeModalOpen = setExternalLaunchOpen ?? setInternalLaunchOpen;
 
   useEffect(() => {
     setIsMounted(true);
@@ -121,15 +110,13 @@ export const HeroPlayerStage: React.FC<HeroPlayerStageProps> = ({
       ? 'AUCTION_COMPLETE'
       : room?.auctionPhase || (room?.activePlayer ? 'IN_SET' : 'PRE_START');
 
-  const handleStartAuction = async (chosenMode?: AuctionPoolMode) => {
+  const handleStartAuction = async () => {
     setIsDrawing(true);
     setStageError(null);
     try {
-      const res = await startAuction({ poolMode: chosenMode || room?.poolMode || 'FULL' });
+      const res = await startAuction({ poolMode: room?.poolMode || 'FULL' });
       if (!res.success && res.error) {
         setStageError(res.error);
-      } else {
-        setIsLaunchModeModalOpen(false);
       }
     } catch (err: unknown) {
       setStageError(err instanceof Error ? err.message : 'Failed to start auction');
@@ -523,7 +510,7 @@ export const HeroPlayerStage: React.FC<HeroPlayerStageProps> = ({
               <div className="flex flex-col gap-3">
                 {auctionPhase === 'PRE_START' ? (
                   <button
-                    onClick={() => setIsLaunchModeModalOpen(true)}
+                    onClick={handleStartAuction}
                     disabled={isDrawing || !activeSet}
                     className="ipl-slant w-full ipl-gold-gradient hover:brightness-110 disabled:opacity-40 text-slate-950 font-display font-black py-3.5 px-6 text-base tracking-wider flex items-center justify-center gap-2 shadow-xl shadow-amber-500/25 transition transform hover:scale-[1.01] cursor-pointer uppercase"
                   >
@@ -618,21 +605,6 @@ export const HeroPlayerStage: React.FC<HeroPlayerStageProps> = ({
             )}
           </div>
         </div>
-      )}
-
-      {/* Launch Pool Mode Modal in PRE_START */}
-      {isAuctioneer && (
-        <LaunchPoolModeModal
-          isOpen={isLaunchModeModalOpen}
-          onClose={() => setIsLaunchModeModalOpen(false)}
-          allPlayers={room?.allPlayers || []}
-          initialMode={room?.poolMode || 'FULL'}
-          confirmLabel="Start Auction"
-          onOpenPoolDrawer={onOpenPoolDrawer}
-          onConfirm={async (chosenMode) => {
-            await handleStartAuction(chosenMode);
-          }}
-        />
       )}
     </div>
   );

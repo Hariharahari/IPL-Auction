@@ -375,15 +375,17 @@ export const PlayerPoolUploader: React.FC<PlayerPoolUploaderProps> = ({
     setErrorMsg(null);
 
     const user = getStoredUser();
+    const targetRoom = propRoomCode || storeRoomCode;
     const payload = {
       target: activeTarget,
       mode: uploadMode,
       players: activeTarget === 'RETAINED_SQUADS' ? parsedRetainedPlayers : parsedPoolPlayers,
       adminEmail: user.userEmail || undefined,
+      roomCode: targetRoom || undefined,
     };
 
     try {
-      // 1. Independent Server Global Upload (saves to server main catalog)
+      // 1. Server Global Upload (saves to global catalog & active room + PostgreSQL)
       const res = await fetch('/api/global/upload', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -395,13 +397,31 @@ export const PlayerPoolUploader: React.FC<PlayerPoolUploaderProps> = ({
         throw new Error(data.error || 'Server upload failed');
       }
 
-      // 2. If room is active, also propagate to current room socket silently
-      const targetRoom = propRoomCode || storeRoomCode;
+      // Clear any stale client-side pool cache in localStorage
+      if (typeof window !== 'undefined') {
+        try {
+          localStorage.removeItem('ipl_pool_cache');
+          if (activeTarget === 'AUCTION_POOL' && uploadMode === 'REPLACE' && targetRoom) {
+            const raw = localStorage.getItem('ipl_conducted_sessions');
+            if (raw) {
+              const list = JSON.parse(raw);
+              if (Array.isArray(list)) {
+                const filtered = list.filter(
+                  (s: any) => !(s.roomCode === targetRoom.toUpperCase() && s.status !== 'Completed')
+                );
+                localStorage.setItem('ipl_conducted_sessions', JSON.stringify(filtered));
+              }
+            }
+          }
+        } catch {}
+      }
+
+      // 2. If room is active and wasn't already synced in-process via /api/global/upload, push over Socket.io
       if (targetRoom) {
         try {
           if (activeTarget === 'RETAINED_SQUADS') {
             await uploadRetainedSquads(parsedRetainedPlayers, uploadMode);
-          } else {
+          } else if (!data.syncedRoom) {
             await uploadPlayerPool(parsedPoolPlayers, uploadMode);
           }
         } catch (socketSyncErr) {

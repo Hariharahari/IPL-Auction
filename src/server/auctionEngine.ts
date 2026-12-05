@@ -2613,12 +2613,21 @@ export class AuctionEngine {
         });
 
         if (mode === 'REPLACE') {
-          const preserved = room.allPlayers.filter(
-            (p) => p.status === 'SOLD' || p.id === room.activePlayer?.id
-          );
+          const preserved = room.allPlayers.filter((p) => p.status === 'SOLD');
           const preservedNames = new Set(preserved.map((p) => p.name.trim().toLowerCase()));
           const uniqueIncoming = formatted.filter((p) => !preservedNames.has(p.name.trim().toLowerCase()));
           room.allPlayers = [...preserved, ...uniqueIncoming];
+          room.activePlayer = null;
+          room.currentBid = 0;
+          room.highestBidderTeam = null;
+          room.highestBidderUserId = null;
+          room.unsoldHistory = [];
+          room.poolMode = 'FULL';
+          room.currentSetIndex = 0;
+          room.auctionPhase = room.phase === 'COMPLETED' ? 'AUCTION_COMPLETE' : 'PRE_START';
+          if (room.phase !== 'LOBBY' && room.phase !== 'COMPLETED') {
+            room.phase = 'IDLE';
+          }
           poolCount = uniqueIncoming.length;
         } else {
           const existingNames = new Set(room.allPlayers.map((p) => p.name.trim().toLowerCase()));
@@ -2628,11 +2637,7 @@ export class AuctionEngine {
         }
 
         this.syncSetMetadata(room);
-        if (room.phase === 'LOBBY') {
-          room.auctionPhase = 'PRE_START';
-          room.currentSetIndex = 0;
-        }
-        persistAuctionPool(roomCode, formatted, mode).catch(console.warn);
+        persistAuctionPool(roomCode.toUpperCase(), room.allPlayers, mode).catch(console.warn);
       }
 
       room.lastActionMessage = `Master Excel Ingested: ${pursesCount} team purses, ${retainedCount} retained stars, ${poolCount} pool players loaded.`;
@@ -2655,9 +2660,10 @@ export class AuctionEngine {
     roomCode: string,
     requesterId: string,
     playersData: Array<Omit<Player, 'id' | 'status'>>,
-    mode: 'REPLACE' | 'APPEND' = 'APPEND'
+    mode: 'REPLACE' | 'APPEND' = 'REPLACE'
   ): { success: boolean; count?: number; error?: string } {
-    const room = rooms.get(roomCode.toUpperCase());
+    const code = roomCode.toUpperCase();
+    const room = rooms.get(code);
     if (!room) return { success: false, error: 'Room not found' };
 
     if (!this.isAuctioneerAuthorized(room, requesterId)) {
@@ -2682,12 +2688,21 @@ export class AuctionEngine {
     });
 
     if (mode === 'REPLACE') {
-      const preservedPlayers = room.allPlayers.filter(
-        (p) => p.status === 'SOLD' || p.id === room.activePlayer?.id
-      );
+      const preservedPlayers = room.allPlayers.filter((p) => p.status === 'SOLD');
       const preservedNames = new Set(preservedPlayers.map((p) => p.name.trim().toLowerCase()));
       const uniqueIncoming = formattedPlayers.filter((p) => !preservedNames.has(p.name.trim().toLowerCase()));
       room.allPlayers = [...preservedPlayers, ...uniqueIncoming];
+      room.activePlayer = null;
+      room.currentBid = 0;
+      room.highestBidderTeam = null;
+      room.highestBidderUserId = null;
+      room.unsoldHistory = [];
+      room.poolMode = 'FULL';
+      room.currentSetIndex = 0;
+      room.auctionPhase = room.phase === 'COMPLETED' ? 'AUCTION_COMPLETE' : 'PRE_START';
+      if (room.phase !== 'LOBBY' && room.phase !== 'COMPLETED') {
+        room.phase = 'IDLE';
+      }
     } else {
       const existingNames = new Set(room.allPlayers.map((p) => p.name.trim().toLowerCase()));
       const uniqueIncoming = formattedPlayers.filter((p) => !existingNames.has(p.name.trim().toLowerCase()));
@@ -2700,9 +2715,8 @@ export class AuctionEngine {
       room.currentSetIndex = 0;
     }
 
-    const code = roomCode.toUpperCase();
-    room.lastActionMessage = `Player pool updated: ${formattedPlayers.length} players loaded (${mode.toLowerCase()} mode).`;
-    persistAuctionPool(code, formattedPlayers, mode).catch(console.warn);
+    room.lastActionMessage = `Player pool updated: ${room.allPlayers.length} players active (${mode.toLowerCase()} mode).`;
+    persistAuctionPool(code, room.allPlayers, mode).catch(console.warn);
     persistRoomState(room).catch(console.warn);
 
     this.notify(code, 'players:uploaded', {

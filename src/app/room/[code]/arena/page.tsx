@@ -79,7 +79,6 @@ export default function AuctionArenaPage() {
 
   const [isTeamsDrawerOpen, setIsTeamsDrawerOpen] = useState(false);
   const [isPoolDrawerOpen, setIsPoolDrawerOpen] = useState(false);
-  const [isLaunchModeModalOpen, setIsLaunchModeModalOpen] = useState(false);
   const [isChatDrawerOpen, setIsChatDrawerOpen] = useState(false);
   const [isHuddleDrawerOpen, setIsHuddleDrawerOpen] = useState(false);
   const [isCatalogOpen, setIsCatalogOpen] = useState(false);
@@ -111,7 +110,6 @@ export default function AuctionArenaPage() {
       setIsAwardModalOpen(false);
       setIsCatalogOpen(false);
       setIsCustomOpen(false);
-      setIsLaunchModeModalOpen(false);
       setIsEndConfirmOpen(false);
     }
   }, [isAuctioneer]);
@@ -798,9 +796,6 @@ export default function AuctionArenaPage() {
               onOpenCatalog={() => setIsCatalogOpen(true)}
               onOpenCustomPlayer={() => setIsCustomOpen(true)}
               onConcludeAuction={() => setIsEndConfirmOpen(true)}
-              onOpenPoolDrawer={() => setIsPoolDrawerOpen(true)}
-              isLaunchModeModalOpen={isLaunchModeModalOpen}
-              setIsLaunchModeModalOpen={setIsLaunchModeModalOpen}
             />
           </div>
 
@@ -834,7 +829,6 @@ export default function AuctionArenaPage() {
         onOpenCatalog={() => setIsCatalogOpen(true)}
         onOpenCustomPlayer={() => setIsCustomOpen(true)}
         onConcludeAuction={() => setIsEndConfirmOpen(true)}
-        onOpenStartModeModal={() => setIsLaunchModeModalOpen(true)}
       />
 
       {/* 4. SLIDE-OVER DRAWERS */}

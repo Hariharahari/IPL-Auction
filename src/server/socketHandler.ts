@@ -1,7 +1,7 @@
 import { Server as SocketIOServer, Socket } from 'socket.io';
 import { AuctionEngine } from './auctionEngine';
 import { AuctionPoolMode, ChatMessage, FranchiseCode, Player, RoomSettings } from '@/types/auction';
-import { persistChatMessage, persistRoomState } from './dbService';
+import { persistAuctionPool, persistChatMessage, persistRoomState } from './dbService';
 
 export function setupSocketHandler(io: SocketIOServer) {
   const engine = AuctionEngine.getInstance();
@@ -309,19 +309,24 @@ export function setupSocketHandler(io: SocketIOServer) {
       }
     );
 
-    // 5. Enter Arena from Lobby (lands at PRE_START without starting Set 1 yet)
-    socket.on(
-      'auction:enter_arena',
-      (
-        data: { roomCode: string; requesterId: string; poolMode?: AuctionPoolMode },
-        callback?: (res: { success: boolean; error?: string }) => void
-      ) => {
-        const res = engine.enterArena(data.roomCode, data.requesterId, {
-          poolMode: data.poolMode,
-        });
-        if (callback) callback(res);
+    // 5. Launch Auction / Enter Arena from Lobby (sets poolMode & PRE_START, awaits DB persist)
+    const handleLaunchArena = async (
+      data: { roomCode: string; requesterId: string; poolMode?: AuctionPoolMode },
+      callback?: (res: { success: boolean; error?: string }) => void
+    ) => {
+      const res = engine.enterArena(data.roomCode, data.requesterId, {
+        poolMode: data.poolMode,
+      });
+      if (res.success && data.roomCode) {
+        const room = engine.getRoomState(data.roomCode);
+        if (room) {
+          await persistRoomState(room).catch(console.warn);
+        }
       }
-    );
+      if (callback) callback(res);
+    };
+    socket.on('room:launch', handleLaunchArena);
+    socket.on('auction:enter_arena', handleLaunchArena);
 
     // 5a. Start Auction (PRE_START -> IN_SET on Set 1, draws first random player)
     socket.on(
@@ -622,48 +627,35 @@ export function setupSocketHandler(io: SocketIOServer) {
       }
     );
 
-    // 10c. Bulk Player Pool Upload (Excel / CSV)
-    socket.on(
-      'auction:upload_pool',
-      (
-        data: {
-          roomCode: string;
-          requesterId: string;
-          players: Array<Omit<Player, 'id' | 'status'>>;
-          mode?: 'REPLACE' | 'APPEND';
-        },
-        callback?: (res: { success: boolean; count?: number; error?: string }) => void
-      ) => {
-        const res = engine.uploadPlayerPool(
-          data.roomCode,
-          data.requesterId,
-          data.players,
-          data.mode || 'APPEND'
-        );
-        if (callback) callback(res);
+    // 10c. Bulk Player Pool Upload (Excel / CSV) - awaits DB replace transaction before ack
+    const handlePoolUpload = async (
+      data: {
+        roomCode: string;
+        requesterId: string;
+        players: Array<Omit<Player, 'id' | 'status'>>;
+        mode?: 'REPLACE' | 'APPEND';
+      },
+      callback?: (res: { success: boolean; count?: number; error?: string }) => void
+    ) => {
+      const mode = data.mode || 'REPLACE';
+      const res = engine.uploadPlayerPool(
+        data.roomCode,
+        data.requesterId,
+        data.players,
+        mode
+      );
+      if (res.success && data.roomCode) {
+        const code = data.roomCode.toUpperCase();
+        const room = engine.getRoomState(code);
+        if (room) {
+          await persistAuctionPool(code, room.allPlayers, mode).catch(console.warn);
+          await persistRoomState(room).catch(console.warn);
+        }
       }
-    );
-
-    socket.on(
-      'auction:upload_players',
-      (
-        data: {
-          roomCode: string;
-          requesterId: string;
-          players: Array<Omit<Player, 'id' | 'status'>>;
-          mode?: 'REPLACE' | 'APPEND';
-        },
-        callback?: (res: { success: boolean; count?: number; error?: string }) => void
-      ) => {
-        const res = engine.uploadPlayerPool(
-          data.roomCode,
-          data.requesterId,
-          data.players,
-          data.mode || 'APPEND'
-        );
-        if (callback) callback(res);
-      }
-    );
+      if (callback) callback(res);
+    };
+    socket.on('auction:upload_pool', handlePoolUpload);
+    socket.on('auction:upload_players', handlePoolUpload);
 
     // 10d. Pre-Retained Squads Upload
     socket.on(

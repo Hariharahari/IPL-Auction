@@ -221,7 +221,7 @@ export default function RoomLobbyPage() {
                 }`}
               >
                 <Play className="w-4 h-4 fill-current" />
-                <span>{isStarting ? 'Launching...' : 'Launch Live Arena'}</span>
+                <span>{isStarting ? 'Launching...' : 'Launch Auction'}</span>
               </button>
 
               <button
@@ -502,7 +502,7 @@ export default function RoomLobbyPage() {
         onClose={() => setIsLaunchModeModalOpen(false)}
         allPlayers={room?.allPlayers || []}
         initialMode={room?.poolMode || 'FULL'}
-        confirmLabel="Launch Live Arena"
+        confirmLabel="Launch Auction"
         onOpenPoolDrawer={() => setIsPoolDrawerOpen(true)}
         onConfirm={async (mode) => {
           await handleStartAuction(mode);

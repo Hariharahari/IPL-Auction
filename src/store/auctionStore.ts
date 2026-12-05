@@ -1234,7 +1234,7 @@ export const useAuctionStore = create<AuctionStoreState>((set, get) => {
 
       return new Promise((resolve) => {
         socket.emit(
-          'auction:enter_arena',
+          'room:launch',
           { roomCode, requesterId: userId, ...options },
           (res: { success: boolean; error?: string }) => resolve(res)
         );
@@ -1677,7 +1677,7 @@ export const useAuctionStore = create<AuctionStoreState>((set, get) => {
 
     uploadPlayerPool: async (
       players: Array<Omit<Player, 'id' | 'status'>>,
-      mode: 'REPLACE' | 'APPEND' = 'APPEND'
+      mode: 'REPLACE' | 'APPEND' = 'REPLACE'
     ) => {
       const socket = getSocket();
       const { roomCode, userId } = get();

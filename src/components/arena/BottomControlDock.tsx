@@ -47,7 +47,6 @@ interface BottomControlDockProps {
   onOpenCatalog: () => void;
   onOpenCustomPlayer: () => void;
   onConcludeAuction?: () => void;
-  onOpenStartModeModal?: () => void;
 }
 
 export const BottomControlDock: React.FC<BottomControlDockProps> = ({
@@ -61,7 +60,6 @@ export const BottomControlDock: React.FC<BottomControlDockProps> = ({
   onOpenCatalog,
   onOpenCustomPlayer,
   onConcludeAuction,
-  onOpenStartModeModal,
 }) => {
   const {
     room,
@@ -398,10 +396,6 @@ export const BottomControlDock: React.FC<BottomControlDockProps> = ({
                   {auctionPhase === 'PRE_START' ? (
                     <button
                       onClick={async () => {
-                        if (onOpenStartModeModal) {
-                          onOpenStartModeModal();
-                          return;
-                        }
                         setIsDrawing(true);
                         try {
                           await startAuction({ poolMode: room?.poolMode || 'FULL' });

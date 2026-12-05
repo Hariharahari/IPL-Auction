@@ -60,7 +60,7 @@ export const LaunchPoolModeModal: React.FC<LaunchPoolModeModalProps> = ({
             </span>
             <h2 className="text-lg font-display font-black text-white uppercase tracking-wide flex items-center gap-2 mt-0.5">
               <Sparkles className="w-5 h-5 text-amber-400" />
-              TATA IPL 2027 Auction Pool Selection
+              Select Auction Pool Mode
             </h2>
           </div>
           <button
@@ -97,7 +97,7 @@ export const LaunchPoolModeModal: React.FC<LaunchPoolModeModalProps> = ({
               <div>
                 <div className="flex items-center gap-2 flex-wrap">
                   <span className="font-display font-black text-sm text-white uppercase tracking-wide">
-                    Full Uploaded Pool
+                    Full Uploaded List
                   </span>
                   <span className="px-2 py-0.5 rounded-full bg-slate-900 border border-amber-500/30 text-amber-300 text-[11px] font-bold">
                     All {allPlayers.length} Players
