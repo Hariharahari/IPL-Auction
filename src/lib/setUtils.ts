@@ -275,3 +275,32 @@ export function ensurePlayerSetMetadata<T extends { set?: string; setNo?: number
     set: player.set || resolved.setCode,
   };
 }
+
+export const SHORTLIST_STORAGE_KEY = 'ipl_shortlisted_player_ids';
+
+export function normalizeShortlistKey(name: string): string {
+  return String(name || '').trim().toLowerCase();
+}
+
+export function readLocalShortlistKeys(): Set<string> {
+  if (typeof window === 'undefined') return new Set();
+  try {
+    const raw = localStorage.getItem(SHORTLIST_STORAGE_KEY);
+    if (!raw) return new Set();
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return new Set();
+    return new Set(parsed.map((v) => normalizeShortlistKey(String(v))).filter(Boolean));
+  } catch {
+    return new Set();
+  }
+}
+
+export function writeLocalShortlistKeys(players: Array<{ name: string; isShortlisted?: boolean }>): void {
+  if (typeof window === 'undefined') return;
+  try {
+    const keys = players
+      .filter((p) => !!p.isShortlisted)
+      .map((p) => normalizeShortlistKey(p.name));
+    localStorage.setItem(SHORTLIST_STORAGE_KEY, JSON.stringify(keys));
+  } catch {}
+}

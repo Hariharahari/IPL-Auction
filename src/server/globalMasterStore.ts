@@ -91,7 +91,14 @@ export function getGlobalMasterData(): GlobalMasterData {
   if (fs.existsSync(MASTER_FILE)) {
     try {
       const raw = fs.readFileSync(MASTER_FILE, 'utf8');
-      return JSON.parse(raw);
+      const parsed = JSON.parse(raw) as GlobalMasterData;
+      if (Array.isArray(parsed.auctionPool)) {
+        parsed.auctionPool = parsed.auctionPool.map((p, idx) => ({
+          ...ensurePlayerSetMetadata(p, idx + 1),
+          isShortlisted: !!p.isShortlisted,
+        }));
+      }
+      return parsed;
     } catch (e) {
       console.warn('Error reading global_master.json, regenerating from CSVs', e);
     }
@@ -190,13 +197,60 @@ export function updateGlobalRetainedSquads(
   return data;
 }
 
+// Update Global Auction Pool Shortlist Flags
+export function updateGlobalPoolShortlist(
+  updates: Array<{ name?: string; setCode?: string; isShortlisted: boolean }>
+): GlobalMasterData {
+  const current = getGlobalMasterData();
+  const byName = new Map<string, boolean>();
+  const bySet = new Map<string, boolean>();
+
+  updates.forEach((u) => {
+    if (u.name) {
+      byName.set(u.name.trim().toLowerCase(), !!u.isShortlisted);
+    } else if (u.setCode) {
+      bySet.set(u.setCode.trim().toUpperCase(), !!u.isShortlisted);
+    }
+  });
+
+  const updatedPool = (current.auctionPool || []).map((p, idx) => {
+    const normalized = ensurePlayerSetMetadata(p, idx + 1);
+    const pName = normalized.name.trim().toLowerCase();
+    const pSet = (normalized.setCode || normalized.set || '').trim().toUpperCase();
+
+    let nextShortlisted = !!normalized.isShortlisted;
+    if (byName.has(pName)) {
+      nextShortlisted = byName.get(pName)!;
+    } else if (bySet.has(pSet)) {
+      nextShortlisted = bySet.get(pSet)!;
+    }
+    return {
+      ...normalized,
+      isShortlisted: nextShortlisted,
+    };
+  });
+
+  const data: GlobalMasterData = {
+    ...current,
+    auctionPool: updatedPool,
+    lastUpdated: new Date().toISOString(),
+  };
+
+  fs.writeFileSync(MASTER_FILE, JSON.stringify(data, null, 2), 'utf8');
+  writePoolCsv(updatedPool);
+  return data;
+}
+
 // Update Global Auction Pool
 export function updateGlobalAuctionPool(
   players: GlobalAuctionPoolPlayer[],
   mode: 'APPEND' | 'REPLACE' = 'REPLACE'
 ): GlobalMasterData {
   const current = getGlobalMasterData();
-  const normalizedPlayers = players.map((p, idx) => ensurePlayerSetMetadata(p, idx + 1));
+  const normalizedPlayers = players.map((p, idx) => ({
+    ...ensurePlayerSetMetadata(p, idx + 1),
+    isShortlisted: !!p.isShortlisted,
+  }));
 
   let updatedPool: GlobalAuctionPoolPlayer[] = [];
   if (mode === 'APPEND') {
@@ -231,10 +285,10 @@ function writeRetainedCsv(players: GlobalRetainedPlayer[]) {
 }
 
 function writePoolCsv(players: GlobalAuctionPoolPlayer[]) {
-  const header = 'Name,Role,Country,IsOverseas,BasePrice,SetNo,SetCode,Set,PreviousTeam';
+  const header = 'SetNo,SetCode,Name,Role,Country,IsOverseas,CappedStatus,BasePrice,IsShortlisted,PreviousTeam';
   const rows = players.map((p) => {
     const resolved = resolveSetMetadata(p.setCode || p.set, p.setNo);
-    return `${p.name},${p.role},${p.country},${p.isOverseas ? 'Yes' : 'No'},${p.basePrice},${resolved.setNo},${resolved.setCode},${resolved.setCode},${p.previousTeam || ''}`;
+    return `${resolved.setNo},${resolved.setCode},${p.name},${p.role},${p.country},${p.isOverseas ? 'Yes' : 'No'},${p.cappedStatus || (p.isOverseas ? 'Capped' : 'Uncapped')},${p.basePrice},${p.isShortlisted ? 'Yes' : 'No'},${p.previousTeam || ''}`;
   });
   const csv = [header, ...rows].join('\n');
   fs.writeFileSync(path.join(process.cwd(), 'public/ipl_2027_auction_pool.csv'), csv, 'utf8');

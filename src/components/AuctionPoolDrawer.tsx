@@ -12,17 +12,39 @@ import {
   CheckCircle2,
 } from 'lucide-react';
 import { useAuctionStore } from '@/store/auctionStore';
-import { Player, PlayerRole } from '@/types/auction';
-import { formatSetLabel, normalizeSetCode, resolveSetMetadata } from '@/lib/setUtils';
+import { AuctionPoolMode, Player, PlayerRole } from '@/types/auction';
+import {
+  formatSetLabel,
+  normalizeSetCode,
+  resolveSetMetadata,
+  writeLocalShortlistKeys,
+} from '@/lib/setUtils';
 
 interface AuctionPoolDrawerProps {
   isOpen: boolean;
   onClose: () => void;
+  players?: Player[];
+  activePlayerId?: string | null;
+  poolMode?: AuctionPoolMode;
+  canManageShortlist?: boolean;
+  onToggleShortlist?: (options: {
+    playerId?: string;
+    setCode?: string;
+    shortlisted?: boolean;
+  }) => Promise<{ success?: boolean; error?: string } | void> | void;
 }
 
 const ROLE_FILTERS: Array<'ALL' | PlayerRole> = ['ALL', 'BAT', 'WK', 'AR', 'BOWL'];
 
-export const AuctionPoolDrawer: React.FC<AuctionPoolDrawerProps> = ({ isOpen, onClose }) => {
+export const AuctionPoolDrawer: React.FC<AuctionPoolDrawerProps> = ({
+  isOpen,
+  onClose,
+  players: propPlayers,
+  activePlayerId: propActivePlayerId,
+  poolMode: propPoolMode,
+  canManageShortlist: propCanManage,
+  onToggleShortlist,
+}) => {
   const { room, userId, isHost, toggleShortlist } = useAuctionStore();
 
   const [searchQuery, setSearchQuery] = useState('');
@@ -33,9 +55,13 @@ export const AuctionPoolDrawer: React.FC<AuctionPoolDrawerProps> = ({ isOpen, on
   const [notice, setNotice] = useState<string | null>(null);
 
   const canManageShortlist =
-    !!userId && (room?.auctioneerId === userId || room?.hostId === userId || isHost);
+    typeof propCanManage === 'boolean'
+      ? propCanManage
+      : !!userId && (room?.auctioneerId === userId || room?.hostId === userId || isHost);
 
-  const allPlayers = room?.allPlayers || [];
+  const allPlayers = propPlayers ?? room?.allPlayers ?? [];
+  const activePlayerId = propActivePlayerId !== undefined ? propActivePlayerId : room?.activePlayer?.id;
+  const effectivePoolMode = propPoolMode ?? room?.poolMode;
 
   const summary = useMemo(() => {
     const totalUploaded = allPlayers.length;
@@ -97,9 +123,31 @@ export const AuctionPoolDrawer: React.FC<AuctionPoolDrawerProps> = ({ isOpen, on
     setBusyKey(player.id);
     setNotice(null);
     try {
-      const res = await toggleShortlist({ playerId: player.id });
-      if (!res.success && res.error) {
-        setNotice(res.error);
+      if (onToggleShortlist) {
+        const res = await onToggleShortlist({
+          playerId: player.id,
+          shortlisted: !player.isShortlisted,
+        });
+        if (res && res.success === false && res.error) {
+          setNotice(res.error);
+        }
+      } else {
+        const res = await toggleShortlist({ playerId: player.id });
+        if (!res.success && res.error) {
+          setNotice(res.error);
+        } else {
+          const nextList = allPlayers.map((p) =>
+            p.id === player.id ? { ...p, isShortlisted: !p.isShortlisted } : p
+          );
+          writeLocalShortlistKeys(nextList);
+          fetch('/api/global/shortlist', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              updates: [{ name: player.name, isShortlisted: !player.isShortlisted }],
+            }),
+          }).catch(() => {});
+        }
       }
     } finally {
       setBusyKey(null);
@@ -112,9 +160,31 @@ export const AuctionPoolDrawer: React.FC<AuctionPoolDrawerProps> = ({ isOpen, on
     setBusyKey(`set_${setCode}`);
     setNotice(null);
     try {
-      const res = await toggleShortlist({ setCode, shortlisted });
-      if (!res.success && res.error) {
-        setNotice(res.error);
+      if (onToggleShortlist) {
+        const res = await onToggleShortlist({ setCode, shortlisted });
+        if (res && res.success === false && res.error) {
+          setNotice(res.error);
+        }
+      } else {
+        const res = await toggleShortlist({ setCode, shortlisted });
+        if (!res.success && res.error) {
+          setNotice(res.error);
+        } else {
+          const targetCode = normalizeSetCode(setCode);
+          const nextList = allPlayers.map((p) =>
+            normalizeSetCode(p.setCode || p.set) === targetCode
+              ? { ...p, isShortlisted: shortlisted }
+              : p
+          );
+          writeLocalShortlistKeys(nextList);
+          fetch('/api/global/shortlist', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              updates: [{ setCode: targetCode, isShortlisted: shortlisted }],
+            }),
+          }).catch(() => {});
+        }
       }
     } finally {
       setBusyKey(null);
@@ -122,7 +192,7 @@ export const AuctionPoolDrawer: React.FC<AuctionPoolDrawerProps> = ({ isOpen, on
   };
 
   const statusBadge = (player: Player) => {
-    const isActive = room?.activePlayer?.id === player.id;
+    const isActive = activePlayerId === player.id;
     if (isActive || player.status === 'NOMINATED') {
       return (
         <span className="px-2 py-0.5 rounded bg-amber-500 text-slate-950 font-black text-[10px] uppercase tracking-wider animate-pulse">
@@ -162,7 +232,7 @@ export const AuctionPoolDrawer: React.FC<AuctionPoolDrawerProps> = ({ isOpen, on
               <h2 className="text-base font-display font-black text-white uppercase tracking-wider">
                 Auction Pool Catalog
               </h2>
-              {room?.poolMode === 'SHORTLISTED' && (
+              {effectivePoolMode === 'SHORTLISTED' && (
                 <span className="px-2 py-0.5 rounded-full bg-amber-500/20 border border-amber-400/50 text-amber-300 text-[10px] font-bold uppercase tracking-wider flex items-center gap-1">
                   <Star className="w-2.5 h-2.5 fill-amber-400 text-amber-400" />
                   Shortlisted Mode

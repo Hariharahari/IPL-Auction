@@ -27,19 +27,28 @@ import {
 } from 'lucide-react';
 import { useAuctionStore } from '@/store/auctionStore';
 import { getStoredUser, saveStoredUser, SUPER_ADMIN_EMAIL, StoredSession } from '@/lib/utils';
-import { BiddingPermission } from '@/types/auction';
+import { AuctionPoolMode, BiddingPermission, Player } from '@/types/auction';
 import { FRANCHISE_LIST } from '@/data/franchises';
 import { PlayerPoolUploader, UploadTarget } from '@/components/arena/PlayerPoolUploader';
 import { LoginModal } from '@/components/auth/LoginModal';
 import { AdminSchedulerDeck } from '@/components/admin/AdminSchedulerDeck';
 import { AllSquadsInspector } from '@/components/arena/AllSquadsInspector';
 import { ConductedAuctionsReport } from '@/components/arena/ConductedAuctionsReport';
+import { AuctionPoolDrawer } from '@/components/AuctionPoolDrawer';
+import { PoolLaunchModeModal } from '@/components/PoolLaunchModeModal';
+import {
+  ensurePlayerSetMetadata,
+  normalizeSetCode,
+  normalizeShortlistKey,
+  readLocalShortlistKeys,
+  writeLocalShortlistKeys,
+} from '@/lib/setUtils';
 
 type ActiveTab = 'JOIN' | 'SCHEDULES' | 'CREATE' | 'SOLO' | 'SQUADS' | 'POOLS' | 'REPORTS';
 
 export default function HomePage() {
   const router = useRouter();
-  const { createRoom, setIdentity, startAuction, initSocket, room } = useAuctionStore();
+  const { createRoom, setIdentity, initSocket, room } = useAuctionStore();
 
   const [activeTab, setActiveTab] = useState<ActiveTab>('SQUADS');
   const [userName, setUserName] = useState('');
@@ -55,6 +64,10 @@ export default function HomePage() {
   const [activeRoomCode, setActiveRoomCode] = useState<string | null>(null);
   const [isUploadModalOpen, setIsUploadModalOpen] = useState(false);
   const [uploadInitialTarget, setUploadInitialTarget] = useState<UploadTarget>('RETAINED_SQUADS');
+  const [globalPoolPlayers, setGlobalPoolPlayers] = useState<Player[]>([]);
+  const [isPoolDrawerOpen, setIsPoolDrawerOpen] = useState(false);
+  const [isSoloModeModalOpen, setIsSoloModeModalOpen] = useState(false);
+  const [reopenSoloModalAfterPool, setReopenSoloModalAfterPool] = useState(false);
 
   // Room Configuration Form
   const [initialPurse, setInitialPurse] = useState(10000); // 10000 Lakhs = ₹100 Cr
@@ -93,6 +106,8 @@ export default function HomePage() {
     if (!session.userName || !session.userEmail) {
       setIsLoginOpen(true);
     }
+
+    fetchGlobalPool();
 
     if (typeof window !== 'undefined') {
       const params = new URLSearchParams(window.location.search);
@@ -225,8 +240,97 @@ export default function HomePage() {
     }
   };
 
-  // 1-Click Solo Test Launch
-  const handleLaunchSoloTest = async () => {
+  const fetchGlobalPool = async () => {
+    try {
+      const res = await fetch('/api/global/upload', { cache: 'no-store' });
+      const data = await res.json();
+      if (data?.success && Array.isArray(data.auctionPool)) {
+        const localKeys = readLocalShortlistKeys();
+        const serverHasShortlist = data.auctionPool.some((p: any) => !!p.isShortlisted);
+
+        const mapped: Player[] = data.auctionPool.map((p: any, idx: number) => {
+          const meta = ensurePlayerSetMetadata(p, idx + 1);
+          const isShortlisted = serverHasShortlist
+            ? !!p.isShortlisted
+            : localKeys.has(normalizeShortlistKey(p.name));
+          return {
+            id: `global_${idx}_${normalizeShortlistKey(p.name).replace(/[^a-z0-9]/g, '_')}`,
+            name: p.name,
+            role: p.role,
+            country: p.country || 'India',
+            isOverseas: !!p.isOverseas,
+            basePrice: Number(p.basePrice) || 30,
+            set: meta.setCode,
+            setNo: meta.setNo,
+            setCode: meta.setCode,
+            cappedStatus: p.cappedStatus,
+            isShortlisted,
+            previousTeam: p.previousTeam || null,
+            statsSummary: `Base Price: ₹${((Number(p.basePrice) || 30) / 100).toFixed(2)} Cr`,
+            status: 'UPCOMING',
+            imageUrl: p.imageUrl,
+          };
+        });
+        writeLocalShortlistKeys(mapped);
+        setGlobalPoolPlayers(mapped);
+      }
+    } catch (err) {
+      console.warn('Could not load global auction pool:', err);
+    }
+  };
+
+  const handleToggleGlobalShortlist = async (options: {
+    playerId?: string;
+    setCode?: string;
+    shortlisted?: boolean;
+  }) => {
+    const updates: Array<{ name?: string; setCode?: string; isShortlisted: boolean }> = [];
+    const nextPlayers = globalPoolPlayers.map((p) => {
+      if (options.playerId && p.id === options.playerId) {
+        const nextVal =
+          typeof options.shortlisted === 'boolean' ? options.shortlisted : !p.isShortlisted;
+        updates.push({ name: p.name, isShortlisted: nextVal });
+        return { ...p, isShortlisted: nextVal };
+      }
+      if (
+        options.setCode &&
+        normalizeSetCode(p.setCode || p.set) === normalizeSetCode(options.setCode)
+      ) {
+        const nextVal = typeof options.shortlisted === 'boolean' ? options.shortlisted : true;
+        return { ...p, isShortlisted: nextVal };
+      }
+      return p;
+    });
+
+    if (options.setCode) {
+      const nextVal = typeof options.shortlisted === 'boolean' ? options.shortlisted : true;
+      updates.push({ setCode: normalizeSetCode(options.setCode), isShortlisted: nextVal });
+    }
+
+    setGlobalPoolPlayers(nextPlayers);
+    writeLocalShortlistKeys(nextPlayers);
+
+    try {
+      const res = await fetch('/api/global/shortlist', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ updates }),
+      });
+      const data = await res.json();
+      if (!data?.success) {
+        return { success: false, error: data?.error || 'Failed to update shortlist' };
+      }
+      return { success: true };
+    } catch (err: unknown) {
+      return {
+        success: false,
+        error: err instanceof Error ? err.message : 'Network error updating shortlist',
+      };
+    }
+  };
+
+  // 1-Click Solo Test Launch (after Pool Mode selection)
+  const handleLaunchSoloTest = async (selectedPoolMode: AuctionPoolMode = 'FULL') => {
     const name = userName.trim() || 'Solo Auctioneer';
     const email = userEmail.trim().toLowerCase() || 'solo@ipl.local';
     setIsSoloLaunching(true);
@@ -235,6 +339,19 @@ export default function HomePage() {
     setIdentity(name);
 
     try {
+      // Ensure backend global shortlist mirrors current UI selection before room creation
+      const localShortlistUpdates = globalPoolPlayers.map((p) => ({
+        name: p.name,
+        isShortlisted: !!p.isShortlisted,
+      }));
+      if (localShortlistUpdates.length > 0) {
+        await fetch('/api/global/shortlist', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ updates: localShortlistUpdates }),
+        }).catch(() => {});
+      }
+
       const res = await createRoom(name, {
         initialPurse: 10000,
         maxSquadSize: 25,
@@ -270,8 +387,9 @@ export default function HomePage() {
           }),
         }).catch(console.warn);
 
-        // Enter Live Arena in PRE_START (Set 1 ready to start)
-        await useAuctionStore.getState().enterArena();
+        // Launch Solo room in chosen Pool Mode at PRE_START (Set 1 ready to start)
+        await useAuctionStore.getState().enterArena({ poolMode: selectedPoolMode });
+        setIsSoloModeModalOpen(false);
         router.push(`/room/${res.roomCode}/arena`);
       } else {
         setErrorMsg(res.error || 'Failed to initialize solo test room');
@@ -388,7 +506,10 @@ export default function HomePage() {
             </button>
 
             <button
-              onClick={() => setActiveTab('SOLO')}
+              onClick={() => {
+                setActiveTab('SOLO');
+                setIsSoloModeModalOpen(true);
+              }}
               className={`px-3 py-1.5 rounded-lg transition flex items-center gap-1.5 cursor-pointer ${
                 activeTab === 'SOLO'
                   ? 'ipl-gold-gradient text-slate-950 font-black shadow-md'
@@ -397,6 +518,21 @@ export default function HomePage() {
             >
               <Zap className="w-3.5 h-3.5" />
               <span>Solo Test</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setIsPoolDrawerOpen(true)}
+              className="px-3 py-1.5 rounded-lg transition flex items-center gap-1.5 cursor-pointer bg-[#0B143D] text-amber-300 border border-amber-500/30 hover:bg-[#0E1A4A]"
+              title="Browse Uploaded Auction Pool by Set & Star Shortlist Players"
+            >
+              <Layers className="w-3.5 h-3.5 text-amber-400" />
+              <span>Auction Pool ({globalPoolPlayers.length})</span>
+              {globalPoolPlayers.filter((p) => !!p.isShortlisted).length > 0 && (
+                <span className="px-1.5 py-0.2 rounded bg-amber-400 text-slate-950 font-black text-[10px] leading-tight">
+                  ★{globalPoolPlayers.filter((p) => !!p.isShortlisted).length}
+                </span>
+              )}
             </button>
 
             <button
@@ -688,7 +824,7 @@ export default function HomePage() {
             </div>
 
             <button
-              onClick={handleLaunchSoloTest}
+              onClick={() => setIsSoloModeModalOpen(true)}
               disabled={isSoloLaunching}
               className="w-full bg-gradient-to-r from-amber-500 to-amber-400 hover:brightness-110 text-slate-950 font-black py-3.5 rounded-xl text-sm flex items-center justify-center gap-2 transition shadow-lg shadow-amber-500/25 cursor-pointer"
             >
@@ -907,11 +1043,46 @@ export default function HomePage() {
         <div className="fixed inset-0 bg-black/80 backdrop-blur-md z-50 flex items-center justify-center p-4 animate-in fade-in">
           <PlayerPoolUploader
             initialTarget={uploadInitialTarget}
-            onClose={() => setIsUploadModalOpen(false)}
+            onClose={() => {
+              setIsUploadModalOpen(false);
+              fetchGlobalPool();
+            }}
             roomCode={activeRoomCode || undefined}
           />
         </div>
       )}
+
+      {/* Main Menu Auction Pool & Shortlist Drawer */}
+      <AuctionPoolDrawer
+        isOpen={isPoolDrawerOpen}
+        onClose={() => {
+          setIsPoolDrawerOpen(false);
+          if (reopenSoloModalAfterPool) {
+            setReopenSoloModalAfterPool(false);
+            setIsSoloModeModalOpen(true);
+          }
+        }}
+        players={globalPoolPlayers}
+        activePlayerId={null}
+        canManageShortlist={true}
+        onToggleShortlist={handleToggleGlobalShortlist}
+      />
+
+      {/* Solo Test Pool Launch Mode Selection Modal (Full List vs Shortlisted Only) */}
+      <PoolLaunchModeModal
+        isOpen={isSoloModeModalOpen}
+        onClose={() => setIsSoloModeModalOpen(false)}
+        allPlayers={globalPoolPlayers}
+        title="Launch Solo Test — Select Pool Mode"
+        confirmLabel="Launch Solo Test"
+        onOpenPoolDrawer={() => {
+          setReopenSoloModalAfterPool(true);
+          setIsPoolDrawerOpen(true);
+        }}
+        onConfirm={async (mode) => {
+          await handleLaunchSoloTest(mode);
+        }}
+      />
 
       {/* Mandatory Initial Login Gate */}
       <LoginModal

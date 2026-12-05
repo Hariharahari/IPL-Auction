@@ -26,7 +26,7 @@ import { formatIndianCurrency } from '@/lib/utils';
 import { PlayerPoolUploader, UploadTarget } from '@/components/arena/PlayerPoolUploader';
 import { FranchiseLogo } from '@/components/common/FranchiseLogo';
 import { AuctionPoolDrawer } from '@/components/AuctionPoolDrawer';
-import { LaunchPoolModeModal } from '@/components/arena/LaunchPoolModeModal';
+import { PoolLaunchModeModal } from '@/components/PoolLaunchModeModal';
 
 export default function RoomLobbyPage() {
   const params = useParams();
@@ -54,6 +54,7 @@ export default function RoomLobbyPage() {
   const [uploadInitialTarget, setUploadInitialTarget] = useState<UploadTarget>('RETAINED_SQUADS');
   const [isPoolDrawerOpen, setIsPoolDrawerOpen] = useState(false);
   const [isLaunchModeModalOpen, setIsLaunchModeModalOpen] = useState(false);
+  const [reopenModeModalAfterPool, setReopenModeModalAfterPool] = useState(false);
 
   useEffect(() => {
     if (roomCode) {
@@ -493,17 +494,26 @@ export default function RoomLobbyPage() {
       {/* Auction Pool Drawer (View Sets & Star Shortlist Players) */}
       <AuctionPoolDrawer
         isOpen={isPoolDrawerOpen}
-        onClose={() => setIsPoolDrawerOpen(false)}
+        onClose={() => {
+          setIsPoolDrawerOpen(false);
+          if (reopenModeModalAfterPool) {
+            setReopenModeModalAfterPool(false);
+            setIsLaunchModeModalOpen(true);
+          }
+        }}
       />
 
       {/* Launch Pool Mode Selection Modal (Full List vs Shortlisted Only) */}
-      <LaunchPoolModeModal
+      <PoolLaunchModeModal
         isOpen={isLaunchModeModalOpen}
         onClose={() => setIsLaunchModeModalOpen(false)}
         allPlayers={room?.allPlayers || []}
         initialMode={room?.poolMode || 'FULL'}
         confirmLabel="Launch Auction"
-        onOpenPoolDrawer={() => setIsPoolDrawerOpen(true)}
+        onOpenPoolDrawer={() => {
+          setReopenModeModalAfterPool(true);
+          setIsPoolDrawerOpen(true);
+        }}
         onConfirm={async (mode) => {
           await handleStartAuction(mode);
         }}
