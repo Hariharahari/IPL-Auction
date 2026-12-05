@@ -136,6 +136,10 @@ export async function persistRoomState(room: AuctionRoomState): Promise<void> {
       tempAuctioneerId: room.tempAuctioneerId || null,
       auctionPhase: isCompletedDb ? 'AUCTION_COMPLETE' : room.auctionPhase || 'PRE_START',
       currentSetIndex: room.currentSetIndex || 0,
+      poolMode: room.poolMode || 'FULL',
+      shortlistedNames: (room.allPlayers || [])
+        .filter((p) => p.isShortlisted)
+        .map((p) => p.name.trim().toLowerCase()),
       handRaiseCounter: isCompletedDb ? 0 : room.handRaiseCounter || 0,
       handRaiseQueue: isCompletedDb ? [] : room.handRaiseQueue || [],
       battlefield: isCompletedDb
@@ -162,6 +166,7 @@ export async function persistRoomState(room: AuctionRoomState): Promise<void> {
           status,
           auctionPhase: isCompletedDb ? 'AUCTION_COMPLETE' : room.auctionPhase || 'PRE_START',
           currentSetIndex: room.currentSetIndex || 0,
+          poolMode: room.poolMode || 'FULL',
           configJson: JSON.stringify(mergedConfig),
           liveStateJson: JSON.stringify(mergedLiveState),
         },
@@ -172,6 +177,7 @@ export async function persistRoomState(room: AuctionRoomState): Promise<void> {
           status,
           auctionPhase: isCompletedDb ? 'AUCTION_COMPLETE' : room.auctionPhase || 'PRE_START',
           currentSetIndex: room.currentSetIndex || 0,
+          poolMode: room.poolMode || 'FULL',
           configJson: JSON.stringify(mergedConfig),
           liveStateJson: JSON.stringify(mergedLiveState),
         },
@@ -348,6 +354,7 @@ export async function persistAuctionPool(
           set: resolved.setCode,
           setNo: resolved.setNo,
           setCode: resolved.setCode,
+          isShortlisted: !!p.isShortlisted,
           previousTeam: p.previousTeam || null,
           imageUrl: p.imageUrl || null,
           status: p.status === 'SOLD' ? ('SOLD' as const) : ('PENDING' as const),
@@ -361,9 +368,9 @@ export async function persistAuctionPool(
           skipDuplicates: true,
         });
       } catch {
-        // Fallback when PostgreSQL schema hasn't run prisma db push for setNo/setCode columns yet
+        // Fallback when PostgreSQL schema hasn't run prisma db push for setNo/setCode/isShortlisted columns yet
         await client.auctionPoolPlayer.createMany({
-          data: mappedWithSetCols.map(({ setNo: _sn, setCode: _sc, ...rest }) => rest),
+          data: mappedWithSetCols.map(({ setNo: _sn, setCode: _sc, isShortlisted: _is, ...rest }) => rest),
           skipDuplicates: true,
         });
       }
@@ -506,6 +513,33 @@ export async function persistPoolPlayerStatus(
         status,
       },
     });
+  }, undefined);
+}
+
+/**
+ * Persists shortlist star flags to PostgreSQL AuctionPoolPlayer
+ */
+export async function persistPlayerShortlist(
+  roomCode: string,
+  updates: Array<{ name: string; isShortlisted: boolean }>
+): Promise<void> {
+  if (!updates || updates.length === 0) return;
+  await safeDbOperation(async (client) => {
+    const dbRoom = await client.room.findUnique({ where: { code: roomCode } });
+    if (!dbRoom) return;
+
+    try {
+      await Promise.all(
+        updates.map((u) =>
+          client.auctionPoolPlayer.updateMany({
+            where: { roomId: dbRoom.id, name: u.name },
+            data: { isShortlisted: u.isShortlisted },
+          })
+        )
+      );
+    } catch {
+      // Safe no-op if isShortlisted column isn't pushed yet (liveStateJson still mirrors shortlistedNames)
+    }
   }, undefined);
 }
 
@@ -668,10 +702,18 @@ export async function rehydrateRoomFromDb(roomCode: string): Promise<AuctionRoom
       };
     });
 
+    const shortlistedSet = new Set<string>(
+      Array.isArray(liveState.shortlistedNames)
+        ? liveState.shortlistedNames.map((n: string) => String(n).trim().toLowerCase())
+        : []
+    );
+
     // Reconstruct catalog of all players
     const activePlayerNameLower = liveState.activePlayer?.name?.trim()?.toLowerCase();
     const allPlayers: Player[] = dbRoom.poolPlayers.map((pp, idx) => {
       const resolved = resolveSetMetadata(pp.setCode || pp.set, pp.setNo, idx + 1);
+      const dbShortlisted = Boolean((pp as any).isShortlisted);
+      const isShortlisted = dbShortlisted || shortlistedSet.has(pp.name.trim().toLowerCase());
       return {
         id: pp.id,
         name: pp.name,
@@ -684,6 +726,7 @@ export async function rehydrateRoomFromDb(roomCode: string): Promise<AuctionRoom
         set: (pp.set || resolved.setCode) as any,
         setNo: pp.setNo || resolved.setNo,
         setCode: pp.setCode || resolved.setCode,
+        isShortlisted,
         status:
           pp.status === 'SOLD'
             ? 'SOLD'
@@ -703,7 +746,17 @@ export async function rehydrateRoomFromDb(roomCode: string): Promise<AuctionRoom
       liveState.phase === 'COMPLETED' ||
       config.status === 'COMPLETED';
 
-    const orderedSets = getOrderedSetsForPool(allPlayers);
+    const restoredPoolMode =
+      (liveState.poolMode || (dbRoom as any).poolMode) === 'SHORTLISTED' &&
+      allPlayers.some((p) => p.isShortlisted)
+        ? 'SHORTLISTED'
+        : 'FULL';
+
+    const activePoolForSets =
+      restoredPoolMode === 'SHORTLISTED'
+        ? allPlayers.filter((p) => !!p.isShortlisted)
+        : allPlayers;
+    const orderedSets = getOrderedSetsForPool(activePoolForSets);
     const restoredAuctionPhase = isCompleted
       ? 'AUCTION_COMPLETE'
       : liveState.auctionPhase || (dbRoom as any).auctionPhase || 'PRE_START';
@@ -787,6 +840,7 @@ export async function rehydrateRoomFromDb(roomCode: string): Promise<AuctionRoom
       allPlayers,
       auctionPhase: restoredAuctionPhase,
       currentSetIndex: restoredSetIndex,
+      poolMode: restoredPoolMode,
       orderedSets,
       handRaiseCounter: isCompleted ? 0 : liveState.handRaiseCounter || 0,
       handRaiseQueue: isCompleted ? [] : restoredQueue,

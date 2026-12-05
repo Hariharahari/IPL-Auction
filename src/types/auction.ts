@@ -28,6 +28,8 @@ export type SetAuctionPhase =
   | 'SET_COMPLETE'
   | 'AUCTION_COMPLETE';
 
+export type AuctionPoolMode = 'FULL' | 'SHORTLISTED';
+
 export interface AuctionSetInfo {
   setNo: number;
   setCode: string;
@@ -49,6 +51,7 @@ export interface Player {
   setNo?: number;
   setCode?: string;
   cappedStatus?: string;
+  isShortlisted?: boolean;
   status: PlayerStatus;
   soldTo?: FranchiseCode | null;
   soldAmount?: number | null;
@@ -193,6 +196,7 @@ export interface AuctionRoomState {
   lastActionMessage?: string;
   auctionPhase: SetAuctionPhase;
   currentSetIndex: number;
+  poolMode?: AuctionPoolMode;
   orderedSets?: AuctionSetInfo[];
   handRaiseCounter: number;
   handRaiseQueue: HandRaiseEntry[];

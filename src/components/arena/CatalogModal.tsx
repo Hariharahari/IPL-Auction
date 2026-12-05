@@ -21,7 +21,10 @@ export const CatalogModal: React.FC<CatalogModalProps> = ({ isOpen, onClose }) =
 
   if (!isOpen) return null;
 
-  const allPlayers = room?.allPlayers || [];
+  const allPlayers =
+    room?.poolMode === 'SHORTLISTED'
+      ? (room?.allPlayers || []).filter((p) => !!p.isShortlisted)
+      : room?.allPlayers || [];
   const activePlayer = room?.activePlayer;
   const orderedSets =
     room?.orderedSets && room.orderedSets.length > 0

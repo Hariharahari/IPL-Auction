@@ -22,6 +22,7 @@ import {
   Volume2,
   VolumeX,
   HelpCircle,
+  Layers,
 } from 'lucide-react';
 import { useAuctionStore, syncConductedSessionsLocalStorage } from '@/store/auctionStore';
 import { ArenaErrorBoundary } from '@/components/ArenaErrorBoundary';
@@ -33,6 +34,7 @@ import { BottomControlDock } from '@/components/arena/BottomControlDock';
 import { TeamsDrawer } from '@/components/arena/TeamsDrawer';
 import { ChatDrawer } from '@/components/arena/ChatDrawer';
 import { HuddleDrawer } from '@/components/arena/HuddleDrawer';
+import { AuctionPoolDrawer } from '@/components/AuctionPoolDrawer';
 import { CatalogModal } from '@/components/arena/CatalogModal';
 import { CustomPlayerModal } from '@/components/arena/CustomPlayerModal';
 import { AuctioneerAwardModal } from '@/components/arena/AuctioneerAwardModal';
@@ -76,6 +78,8 @@ export default function AuctionArenaPage() {
   const isAuctioneer = !!userId && room?.auctioneerId === userId;
 
   const [isTeamsDrawerOpen, setIsTeamsDrawerOpen] = useState(false);
+  const [isPoolDrawerOpen, setIsPoolDrawerOpen] = useState(false);
+  const [isLaunchModeModalOpen, setIsLaunchModeModalOpen] = useState(false);
   const [isChatDrawerOpen, setIsChatDrawerOpen] = useState(false);
   const [isHuddleDrawerOpen, setIsHuddleDrawerOpen] = useState(false);
   const [isCatalogOpen, setIsCatalogOpen] = useState(false);
@@ -107,6 +111,7 @@ export default function AuctionArenaPage() {
       setIsAwardModalOpen(false);
       setIsCatalogOpen(false);
       setIsCustomOpen(false);
+      setIsLaunchModeModalOpen(false);
       setIsEndConfirmOpen(false);
     }
   }, [isAuctioneer]);
@@ -444,15 +449,19 @@ export default function AuctionArenaPage() {
   const activePlayer = room?.activePlayer;
   const totalUnread = (unreadGlobalCount || 0) + (unreadTeamCount || 0);
 
-  // Set progression telemetry for the top broadcast bar
+  // Set progression telemetry for the top broadcast bar (respects poolMode)
+  const activePoolPlayers =
+    room?.poolMode === 'SHORTLISTED'
+      ? (room?.allPlayers || []).filter((p) => !!p.isShortlisted)
+      : room?.allPlayers || [];
   const orderedSets =
     room?.orderedSets && room.orderedSets.length > 0
       ? room.orderedSets
-      : getOrderedSetsForPool(room?.allPlayers || []);
+      : getOrderedSetsForPool(activePoolPlayers);
   const currentSetIdx = Math.max(0, Math.min(room?.currentSetIndex ?? 0, Math.max(0, orderedSets.length - 1)));
   const activeSetInfo = orderedSets[currentSetIdx] || null;
   const playersInActiveSet = activeSetInfo
-    ? (room?.allPlayers || []).filter(
+    ? activePoolPlayers.filter(
         (p) => normalizeSetCode(p.setCode || p.set) === activeSetInfo.setCode
       )
     : [];
@@ -657,6 +666,26 @@ export default function AuctionArenaPage() {
             </div>
           )}
 
+          {/* Auction Pool Drawer Toggle Button (Visible to Auctioneer, Teams & Spectators) */}
+          <button
+            type="button"
+            onClick={() => setIsPoolDrawerOpen(!isPoolDrawerOpen)}
+            className={`flex items-center gap-1.5 px-3 py-1 rounded-lg text-xs font-display font-bold transition border cursor-pointer uppercase tracking-wider ${
+              isPoolDrawerOpen
+                ? 'bg-amber-500/20 text-amber-300 border-amber-500/50 shadow-lg'
+                : 'bg-[#050922] hover:bg-[#0D1847] text-amber-300 border-amber-500/30'
+            }`}
+            title="View Auction Pool organized by Set & Shortlist stars"
+          >
+            <Layers className="w-3.5 h-3.5 text-amber-400" />
+            <span className="hidden sm:inline">Auction Pool</span>
+            {(room?.allPlayers?.filter((p) => !!p.isShortlisted).length || 0) > 0 && (
+              <span className="px-1.5 py-0.2 rounded bg-amber-400 text-slate-950 font-black text-[10px] leading-tight">
+                ★{room?.allPlayers?.filter((p) => !!p.isShortlisted).length}
+              </span>
+            )}
+          </button>
+
           {/* Teams & Purses Drawer Toggle Button */}
           <button
             data-tour="teams-drawer-btn"
@@ -769,6 +798,9 @@ export default function AuctionArenaPage() {
               onOpenCatalog={() => setIsCatalogOpen(true)}
               onOpenCustomPlayer={() => setIsCustomOpen(true)}
               onConcludeAuction={() => setIsEndConfirmOpen(true)}
+              onOpenPoolDrawer={() => setIsPoolDrawerOpen(true)}
+              isLaunchModeModalOpen={isLaunchModeModalOpen}
+              setIsLaunchModeModalOpen={setIsLaunchModeModalOpen}
             />
           </div>
 
@@ -802,6 +834,7 @@ export default function AuctionArenaPage() {
         onOpenCatalog={() => setIsCatalogOpen(true)}
         onOpenCustomPlayer={() => setIsCustomOpen(true)}
         onConcludeAuction={() => setIsEndConfirmOpen(true)}
+        onOpenStartModeModal={() => setIsLaunchModeModalOpen(true)}
       />
 
       {/* 4. SLIDE-OVER DRAWERS */}
@@ -810,6 +843,12 @@ export default function AuctionArenaPage() {
         isOpen={isTeamsDrawerOpen}
         onClose={() => setIsTeamsDrawerOpen(false)}
         speakingFranchises={speakingFranchises}
+      />
+
+      {/* Auction Pool Drawer (All Participants View / Host Star Shortlist) */}
+      <AuctionPoolDrawer
+        isOpen={isPoolDrawerOpen}
+        onClose={() => setIsPoolDrawerOpen(false)}
       />
 
       {/* Right Drawer: Live Chat */}

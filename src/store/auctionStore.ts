@@ -1,6 +1,8 @@
 import { create } from 'zustand';
 import {
+  AuctionPoolMode,
   AuctionRoomState,
+  AuctionSetInfo,
   BoughtPlayer,
   ChatMessage,
   FranchiseCode,
@@ -101,12 +103,19 @@ interface AuctionStoreState {
   transferGavel: (targetUserId: string) => Promise<{ success: boolean; error?: string }>;
   leaveAuction: () => Promise<{ success: boolean }>;
   setCaptain: (targetUserId: string) => Promise<{ success: boolean; error?: string }>;
-  enterArena: () => Promise<{ success: boolean; error?: string }>;
+  enterArena: (options?: { poolMode?: AuctionPoolMode }) => Promise<{ success: boolean; error?: string }>;
   startAuction: (options?: {
     autoNominate?: boolean;
     mode?: 'RANDOM' | 'SEQUENTIAL';
     set?: string;
+    poolMode?: AuctionPoolMode;
   }) => Promise<{ success: boolean; error?: string; player?: Player }>;
+  toggleShortlist: (options: {
+    playerId?: string;
+    setCode?: string;
+    shortlisted?: boolean;
+  }) => Promise<{ success: boolean; error?: string; shortlistedCount?: number }>;
+  setPoolMode: (poolMode: AuctionPoolMode) => Promise<{ success: boolean; error?: string }>;
   startNextSet: () => Promise<{ success: boolean; error?: string; player?: Player }>;
   endAuction: (options?: { confirmed?: boolean }) => Promise<{ success: boolean; error?: string }>;
   nominatePlayer: (playerId: string) => Promise<{ success: boolean; error?: string }>;
@@ -414,6 +423,7 @@ export const useAuctionStore = create<AuctionStoreState>((set, get) => {
       socket.off('player:unsold');
       socket.off('auction:unsold');
       socket.off('teams:updated');
+      socket.off('pool:shortlist_updated');
       socket.off('auction:started');
       socket.off('auction:next_set');
       socket.off('auction:ended');
@@ -665,6 +675,28 @@ export const useAuctionStore = create<AuctionStoreState>((set, get) => {
       };
       socket.on('bid:accepted', handleBid);
       socket.on('auction:bid', handleBid);
+
+      // Shortlist updated broadcast
+      socket.on(
+        'pool:shortlist_updated',
+        (payload: {
+          allPlayers?: Player[];
+          poolMode?: AuctionPoolMode;
+          orderedSets?: AuctionSetInfo[];
+        }) => {
+          set((state) => {
+            if (!state.room) return {};
+            return {
+              room: {
+                ...state.room,
+                ...(payload.allPlayers ? { allPlayers: payload.allPlayers } : {}),
+                ...(payload.poolMode ? { poolMode: payload.poolMode } : {}),
+                ...(payload.orderedSets ? { orderedSets: payload.orderedSets } : {}),
+              },
+            };
+          });
+        }
+      );
 
       // Auction Started & Next Set Events
       socket.on('auction:started', (payload: { setIndex?: number; setInfo?: any; message?: string }) => {
@@ -1180,7 +1212,7 @@ export const useAuctionStore = create<AuctionStoreState>((set, get) => {
       });
     },
 
-    enterArena: async () => {
+    enterArena: async (options?: { poolMode?: AuctionPoolMode }) => {
       const socket = getSocket();
       const { roomCode, userId } = get();
       if (!roomCode) return { success: false, error: 'No active room' };
@@ -1203,7 +1235,7 @@ export const useAuctionStore = create<AuctionStoreState>((set, get) => {
       return new Promise((resolve) => {
         socket.emit(
           'auction:enter_arena',
-          { roomCode, requesterId: userId },
+          { roomCode, requesterId: userId, ...options },
           (res: { success: boolean; error?: string }) => resolve(res)
         );
       });
@@ -1213,6 +1245,7 @@ export const useAuctionStore = create<AuctionStoreState>((set, get) => {
       autoNominate?: boolean;
       mode?: 'RANDOM' | 'SEQUENTIAL';
       set?: string;
+      poolMode?: AuctionPoolMode;
     }) => {
       const socket = getSocket();
       const { roomCode, userId } = get();
@@ -1239,6 +1272,38 @@ export const useAuctionStore = create<AuctionStoreState>((set, get) => {
           'auction:start',
           { roomCode, requesterId: userId, ...options },
           (res: { success: boolean; error?: string; player?: Player }) => resolve(res)
+        );
+      });
+    },
+
+    toggleShortlist: async (options: {
+      playerId?: string;
+      setCode?: string;
+      shortlisted?: boolean;
+    }) => {
+      const socket = getSocket();
+      const { roomCode, userId } = get();
+      if (!roomCode) return { success: false, error: 'No active room' };
+
+      return new Promise((resolve) => {
+        socket.emit(
+          'pool:toggle_shortlist',
+          { roomCode, requesterId: userId, ...options },
+          (res: { success: boolean; error?: string; shortlistedCount?: number }) => resolve(res)
+        );
+      });
+    },
+
+    setPoolMode: async (poolMode: AuctionPoolMode) => {
+      const socket = getSocket();
+      const { roomCode, userId } = get();
+      if (!roomCode) return { success: false, error: 'No active room' };
+
+      return new Promise((resolve) => {
+        socket.emit(
+          'pool:set_mode',
+          { roomCode, requesterId: userId, poolMode },
+          (res: { success: boolean; error?: string }) => resolve(res)
         );
       });
     },

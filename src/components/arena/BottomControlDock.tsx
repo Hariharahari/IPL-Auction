@@ -47,6 +47,7 @@ interface BottomControlDockProps {
   onOpenCatalog: () => void;
   onOpenCustomPlayer: () => void;
   onConcludeAuction?: () => void;
+  onOpenStartModeModal?: () => void;
 }
 
 export const BottomControlDock: React.FC<BottomControlDockProps> = ({
@@ -60,6 +61,7 @@ export const BottomControlDock: React.FC<BottomControlDockProps> = ({
   onOpenCatalog,
   onOpenCustomPlayer,
   onConcludeAuction,
+  onOpenStartModeModal,
 }) => {
   const {
     room,
@@ -372,10 +374,14 @@ export const BottomControlDock: React.FC<BottomControlDockProps> = ({
           ) : (
             /* Idle Stage Three-Stage Set Controls */
             (() => {
+              const activePoolPlayers =
+                room?.poolMode === 'SHORTLISTED'
+                  ? (room?.allPlayers || []).filter((p) => !!p.isShortlisted)
+                  : room?.allPlayers || [];
               const orderedSets =
                 room?.orderedSets && room.orderedSets.length > 0
                   ? room.orderedSets
-                  : getOrderedSetsForPool(room?.allPlayers || []);
+                  : getOrderedSetsForPool(activePoolPlayers);
               const setIdx = Math.max(
                 0,
                 Math.min(room?.currentSetIndex ?? 0, Math.max(0, orderedSets.length - 1))
@@ -392,9 +398,13 @@ export const BottomControlDock: React.FC<BottomControlDockProps> = ({
                   {auctionPhase === 'PRE_START' ? (
                     <button
                       onClick={async () => {
+                        if (onOpenStartModeModal) {
+                          onOpenStartModeModal();
+                          return;
+                        }
                         setIsDrawing(true);
                         try {
-                          await startAuction();
+                          await startAuction({ poolMode: room?.poolMode || 'FULL' });
                         } finally {
                           setIsDrawing(false);
                         }

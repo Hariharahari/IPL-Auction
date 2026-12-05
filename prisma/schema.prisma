@@ -15,6 +15,7 @@ model Room {
   status          String             @default("LOBBY") // LOBBY | ACTIVE | PAUSED | COMPLETED
   auctionPhase    String             @default("PRE_START") // PRE_START | IN_SET | SET_COMPLETE | AUCTION_COMPLETE
   currentSetIndex Int                @default(0)
+  poolMode        String             @default("FULL") // FULL | SHORTLISTED
   configJson      String             @default("{}")
   liveStateJson   String             @default("{}")
   createdAt       DateTime           @default(now())
@@ -92,6 +93,7 @@ model AuctionPoolPlayer {
   set             String    @default("Accelerated")
   setNo           Int       @default(1)
   setCode         String    @default("BA1")
+  isShortlisted   Boolean   @default(false)
   previousTeam    String?
   imageUrl        String?
   status          String    @default("PENDING") // PENDING | ON_BLOCK | SOLD | UNSOLD

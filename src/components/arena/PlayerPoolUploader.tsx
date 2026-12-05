@@ -303,6 +303,11 @@ export const PlayerPoolUploader: React.FC<PlayerPoolUploaderProps> = ({
               findVal(row, ['StatsSummary', 'Stats', 'Summary', 'Record']) || `${role} • ${country} • ${cappedStatus}`
             ).trim();
 
+            const rawShortlisted = findVal(row, ['IsShortlisted', 'Is Shortlisted', 'Shortlisted', 'Star', 'Starred']);
+            const isShortlisted = ['yes', 'true', '1', 'y', 'star', '★'].includes(
+              String(rawShortlisted || '').trim().toLowerCase()
+            );
+
             validPool.push({
               name,
               role,
@@ -313,6 +318,7 @@ export const PlayerPoolUploader: React.FC<PlayerPoolUploaderProps> = ({
               setNo: finalSetNo,
               setCode: finalSetCode,
               cappedStatus,
+              isShortlisted,
               previousTeam: prevTeam || null,
               statsSummary,
               isCustom: true,

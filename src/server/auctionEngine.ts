@@ -1,5 +1,6 @@
 import {
   AuctionPhase,
+  AuctionPoolMode,
   AuctionRoomState,
   AuctionSetInfo,
   BattlefieldState,
@@ -28,6 +29,7 @@ import {
   persistRetainedSquads,
   persistSoldPlayer,
   persistPoolPlayerStatus,
+  persistPlayerShortlist,
   rehydrateRoomFromDb,
   removeRoomMember,
 } from './dbService';
@@ -129,9 +131,16 @@ export class AuctionEngine {
     }
   }
 
+  public getActiveQueuePlayers(room: AuctionRoomState): Player[] {
+    if (room.poolMode === 'SHORTLISTED') {
+      return (room.allPlayers || []).filter((p) => !!p.isShortlisted);
+    }
+    return room.allPlayers || [];
+  }
+
   /**
    * Ensures every pool player has valid setNo & normalized setCode,
-   * keeps orderedSets synchronized, and initializes set state machine fields.
+   * keeps orderedSets synchronized for active poolMode, and initializes set state machine fields.
    */
   public syncSetMetadata(room: AuctionRoomState): AuctionSetInfo[] {
     if (!Array.isArray(room.allPlayers)) {
@@ -140,7 +149,16 @@ export class AuctionEngine {
 
     room.allPlayers = room.allPlayers.map((p) => ensurePlayerSetMetadata(p));
 
-    const orderedSets = getOrderedSetsForPool(room.allPlayers);
+    if (!room.poolMode) {
+      room.poolMode = 'FULL';
+    }
+
+    const activeQueue = this.getActiveQueuePlayers(room);
+    if (room.poolMode === 'SHORTLISTED' && activeQueue.length === 0) {
+      room.poolMode = 'FULL';
+    }
+
+    const orderedSets = getOrderedSetsForPool(this.getActiveQueuePlayers(room));
     room.orderedSets = orderedSets;
 
     if (typeof room.currentSetIndex !== 'number' || isNaN(room.currentSetIndex) || room.currentSetIndex < 0) {
@@ -176,7 +194,7 @@ export class AuctionEngine {
     excludePlayerId?: string
   ): Player[] {
     const targetCode = normalizeSetCode(setCode);
-    const inSet = room.allPlayers.filter(
+    const inSet = this.getActiveQueuePlayers(room).filter(
       (p) => normalizeSetCode(p.setCode || p.set) === targetCode && p.id !== excludePlayerId
     );
     const upcoming = inSet.filter((p) => p.status === 'UPCOMING');
@@ -295,6 +313,7 @@ export class AuctionEngine {
         set: meta.setCode,
         setNo: meta.setNo,
         setCode: meta.setCode,
+        isShortlisted: !!(p as any).isShortlisted,
         previousTeam: p.previousTeam || null,
         statsSummary: `Base Price: ₹${(p.basePrice / 100).toFixed(2)} Cr`,
         status: 'UPCOMING',
@@ -324,6 +343,7 @@ export class AuctionEngine {
       phase: 'LOBBY',
       auctionPhase: 'PRE_START',
       currentSetIndex: 0,
+      poolMode: 'FULL',
       orderedSets,
       settings,
       teams,
@@ -1339,11 +1359,115 @@ export class AuctionEngine {
   }
 
   /**
+   * Toggle shortlist star on a single player or bulk star/clear an entire set (Auctioneer/Host only)
+   */
+  public toggleShortlist(
+    roomCode: string,
+    requesterId: string,
+    options: { playerId?: string; setCode?: string; shortlisted?: boolean }
+  ): {
+    success: boolean;
+    error?: string;
+    shortlistedCount?: number;
+    allPlayers?: Player[];
+  } {
+    const code = roomCode.toUpperCase();
+    const room = rooms.get(code);
+    if (!room) return { success: false, error: 'Room not found' };
+
+    if (!this.isAuctioneerAuthorized(room, requesterId)) {
+      return { success: false, error: 'Only the Host or Auctioneer can manage the shortlist' };
+    }
+
+    const dbUpdates: Array<{ name: string; isShortlisted: boolean }> = [];
+
+    if (options.playerId) {
+      const target = room.allPlayers.find((p) => p.id === options.playerId);
+      if (!target) return { success: false, error: 'Player not found in catalog' };
+      const nextVal =
+        typeof options.shortlisted === 'boolean' ? options.shortlisted : !target.isShortlisted;
+      target.isShortlisted = nextVal;
+      dbUpdates.push({ name: target.name, isShortlisted: nextVal });
+    } else if (options.setCode) {
+      const targetCode = normalizeSetCode(options.setCode);
+      const nextVal = typeof options.shortlisted === 'boolean' ? options.shortlisted : true;
+      room.allPlayers.forEach((p) => {
+        if (normalizeSetCode(p.setCode || p.set) === targetCode) {
+          p.isShortlisted = nextVal;
+          dbUpdates.push({ name: p.name, isShortlisted: nextVal });
+        }
+      });
+    } else {
+      return { success: false, error: 'Specify playerId or setCode to update shortlist' };
+    }
+
+    const shortlistedCount = room.allPlayers.filter((p) => !!p.isShortlisted).length;
+    if (room.poolMode === 'SHORTLISTED' && shortlistedCount === 0) {
+      room.poolMode = 'FULL';
+    }
+
+    this.syncSetMetadata(room);
+    persistPlayerShortlist(code, dbUpdates).catch(console.warn);
+    persistRoomState(room).catch(console.warn);
+
+    this.notify(code, 'pool:shortlist_updated', {
+      allPlayers: room.allPlayers,
+      poolMode: room.poolMode,
+      orderedSets: room.orderedSets,
+      shortlistedCount,
+    });
+    this.notify(code, 'state:sync', room);
+
+    return { success: true, shortlistedCount, allPlayers: room.allPlayers };
+  }
+
+  /**
+   * Selects Full Uploaded Pool vs Shortlisted Players Only (while in LOBBY or PRE_START)
+   */
+  public setPoolMode(
+    roomCode: string,
+    requesterId: string,
+    poolMode: AuctionPoolMode
+  ): { success: boolean; error?: string } {
+    const code = roomCode.toUpperCase();
+    const room = rooms.get(code);
+    if (!room) return { success: false, error: 'Room not found' };
+
+    if (!this.isAuctioneerAuthorized(room, requesterId)) {
+      return { success: false, error: 'Only the Host or Auctioneer can select the pool mode' };
+    }
+
+    if (room.phase !== 'LOBBY' && room.auctionPhase !== 'PRE_START') {
+      return { success: false, error: 'Cannot switch pool mode once bidding has started' };
+    }
+
+    if (poolMode === 'SHORTLISTED') {
+      const shortlistedCount = room.allPlayers.filter((p) => !!p.isShortlisted).length;
+      if (shortlistedCount === 0) {
+        return { success: false, error: 'Star players in Auction Pool first before launching Shortlisted Only mode' };
+      }
+    }
+
+    room.poolMode = poolMode;
+    room.currentSetIndex = 0;
+    const orderedSets = this.syncSetMetadata(room);
+    const firstSet = orderedSets[0];
+    room.lastActionMessage = firstSet
+      ? `${poolMode === 'SHORTLISTED' ? 'Shortlisted Players Only' : 'Full Uploaded Pool'} selected! Up first: Set ${firstSet.setNo} (${firstSet.setCode}).`
+      : room.lastActionMessage;
+
+    persistRoomState(room).catch(console.warn);
+    this.notify(code, 'state:sync', room);
+    return { success: true };
+  }
+
+  /**
    * Transitions room from LOBBY into the Arena in PRE_START (waiting on Auctioneer to start Set 1)
    */
   public enterArena(
     roomCode: string,
-    requesterId: string
+    requesterId: string,
+    options?: { poolMode?: AuctionPoolMode }
   ): { success: boolean; error?: string } {
     const code = roomCode.toUpperCase();
     const room = rooms.get(code);
@@ -1357,6 +1481,16 @@ export class AuctionEngine {
       return { success: false, error: 'Auction has already concluded' };
     }
 
+    if (options?.poolMode === 'SHORTLISTED') {
+      const shortlistedCount = room.allPlayers.filter((p) => !!p.isShortlisted).length;
+      if (shortlistedCount === 0) {
+        return { success: false, error: 'Star players in Auction Pool first to launch Shortlisted Only mode' };
+      }
+      room.poolMode = 'SHORTLISTED';
+    } else if (options?.poolMode === 'FULL') {
+      room.poolMode = 'FULL';
+    }
+
     const orderedSets = this.syncSetMetadata(room);
     if (room.phase === 'LOBBY') {
       room.phase = 'IDLE';
@@ -1364,7 +1498,7 @@ export class AuctionEngine {
       room.currentSetIndex = 0;
       const firstSet = orderedSets[0];
       room.lastActionMessage = firstSet
-        ? `Arena ready! Up first: Set ${firstSet.setNo} (${firstSet.setCode}). Auctioneer to click Start Auction.`
+        ? `Arena ready (${room.poolMode === 'SHORTLISTED' ? 'Shortlisted Only' : 'Full Pool'})! Up first: Set ${firstSet.setNo} (${firstSet.setCode}). Auctioneer to click Start Auction.`
         : 'Arena ready! Upload players or start the auction.';
       persistRoomState(room).catch(console.warn);
       this.notify(code, 'state:sync', room);
@@ -1379,7 +1513,7 @@ export class AuctionEngine {
   public startAuction(
     roomCode: string,
     requesterId: string,
-    _options?: { autoNominate?: boolean; mode?: 'RANDOM' | 'SEQUENTIAL'; set?: string }
+    options?: { autoNominate?: boolean; mode?: 'RANDOM' | 'SEQUENTIAL'; set?: string; poolMode?: AuctionPoolMode }
   ): { success: boolean; error?: string; player?: Player } {
     const code = roomCode.toUpperCase();
     const room = rooms.get(code);
@@ -1398,6 +1532,16 @@ export class AuctionEngine {
       return { success: false, error: 'Auction has already commenced' };
     }
 
+    if (options?.poolMode === 'SHORTLISTED') {
+      const shortlistedCount = room.allPlayers.filter((p) => !!p.isShortlisted).length;
+      if (shortlistedCount === 0) {
+        return { success: false, error: 'Star players in Auction Pool first to start Shortlisted Players Only auction' };
+      }
+      room.poolMode = 'SHORTLISTED';
+    } else if (options?.poolMode === 'FULL') {
+      room.poolMode = 'FULL';
+    }
+
     if (!room.auctioneerId && requester) {
       room.auctioneerId = requesterId;
       requester.role = 'AUCTIONEER';
@@ -1405,15 +1549,16 @@ export class AuctionEngine {
     }
 
     const orderedSets = this.syncSetMetadata(room);
+    const activeQueue = this.getActiveQueuePlayers(room);
     room.phase = 'IDLE';
     room.currentSetIndex = 0;
 
-    if (orderedSets.length === 0 || room.allPlayers.length === 0) {
+    if (orderedSets.length === 0 || activeQueue.length === 0) {
       room.auctionPhase = 'PRE_START';
-      room.lastActionMessage = 'No players found in pool. Upload players to start Set 1.';
+      room.lastActionMessage = 'No players found in selected pool. Upload or shortlist players to start Set 1.';
       persistRoomState(room).catch(console.warn);
       this.notify(code, 'state:sync', room);
-      return { success: false, error: 'No players found in auction pool' };
+      return { success: false, error: 'No players found in selected auction pool' };
     }
 
     room.auctionPhase = 'IN_SET';
@@ -1632,6 +1777,13 @@ export class AuctionEngine {
 
     const player = room.allPlayers.find((p) => p.id === playerId);
     if (!player) return { success: false, error: 'Player not found in catalog' };
+
+    if (room.poolMode === 'SHORTLISTED' && !player.isShortlisted) {
+      return {
+        success: false,
+        error: `${player.name} is not shortlisted in Shortlisted Only mode.`,
+      };
+    }
 
     const playerSetCode = normalizeSetCode(player.setCode || player.set);
     if (activeSet && playerSetCode !== activeSet.setCode) {
@@ -2451,6 +2603,8 @@ export class AuctionEngine {
             set: meta.setCode,
             setNo: meta.setNo,
             setCode: meta.setCode,
+            cappedStatus: p.cappedStatus,
+            isShortlisted: !!(p as any).isShortlisted,
             previousTeam: p.previousTeam || null,
             statsSummary: `Base Price: ₹${(p.basePrice / 100).toFixed(2)} Cr`,
             status: 'UPCOMING',
@@ -2521,6 +2675,7 @@ export class AuctionEngine {
         set: meta.setCode,
         setNo: meta.setNo,
         setCode: meta.setCode,
+        isShortlisted: !!p.isShortlisted,
         id: `upl_${Date.now()}_${idx}_${Math.random().toString(36).slice(2, 6)}`,
         status: 'UPCOMING',
       };

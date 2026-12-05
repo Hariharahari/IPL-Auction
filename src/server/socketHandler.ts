@@ -1,6 +1,6 @@
 import { Server as SocketIOServer, Socket } from 'socket.io';
 import { AuctionEngine } from './auctionEngine';
-import { ChatMessage, FranchiseCode, Player, RoomSettings } from '@/types/auction';
+import { AuctionPoolMode, ChatMessage, FranchiseCode, Player, RoomSettings } from '@/types/auction';
 import { persistChatMessage, persistRoomState } from './dbService';
 
 export function setupSocketHandler(io: SocketIOServer) {
@@ -313,10 +313,12 @@ export function setupSocketHandler(io: SocketIOServer) {
     socket.on(
       'auction:enter_arena',
       (
-        data: { roomCode: string; requesterId: string },
+        data: { roomCode: string; requesterId: string; poolMode?: AuctionPoolMode },
         callback?: (res: { success: boolean; error?: string }) => void
       ) => {
-        const res = engine.enterArena(data.roomCode, data.requesterId);
+        const res = engine.enterArena(data.roomCode, data.requesterId, {
+          poolMode: data.poolMode,
+        });
         if (callback) callback(res);
       }
     );
@@ -331,6 +333,7 @@ export function setupSocketHandler(io: SocketIOServer) {
           autoNominate?: boolean;
           mode?: 'RANDOM' | 'SEQUENTIAL';
           set?: string;
+          poolMode?: AuctionPoolMode;
         },
         callback?: (res: { success: boolean; error?: string; player?: Player }) => void
       ) => {
@@ -338,7 +341,47 @@ export function setupSocketHandler(io: SocketIOServer) {
           autoNominate: data.autoNominate,
           mode: data.mode,
           set: data.set,
+          poolMode: data.poolMode,
         });
+        if (callback) callback(res);
+      }
+    );
+
+    // 5aa. Pool Shortlist & Mode Controls
+    socket.on(
+      'pool:toggle_shortlist',
+      (
+        data: {
+          roomCode: string;
+          requesterId?: string;
+          auctioneerId?: string;
+          playerId?: string;
+          setCode?: string;
+          shortlisted?: boolean;
+        },
+        callback?: (res: {
+          success: boolean;
+          error?: string;
+          shortlistedCount?: number;
+        }) => void
+      ) => {
+        const actorId = data.requesterId || data.auctioneerId || '';
+        const res = engine.toggleShortlist(data.roomCode, actorId, {
+          playerId: data.playerId,
+          setCode: data.setCode,
+          shortlisted: data.shortlisted,
+        });
+        if (callback) callback(res);
+      }
+    );
+
+    socket.on(
+      'pool:set_mode',
+      (
+        data: { roomCode: string; requesterId?: string; poolMode: AuctionPoolMode },
+        callback?: (res: { success: boolean; error?: string }) => void
+      ) => {
+        const res = engine.setPoolMode(data.roomCode, data.requesterId || '', data.poolMode);
         if (callback) callback(res);
       }
     );

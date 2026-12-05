@@ -88,6 +88,7 @@ export async function POST(req: NextRequest) {
                 setNo: resolved.setNo,
                 setCode: resolved.setCode,
                 cappedStatus: p.cappedStatus || (p.isOverseas ? 'Capped' : 'Uncapped'),
+                isShortlisted: !!p.isShortlisted,
                 previousTeam: p.previousTeam || null,
                 statsSummary: `${p.role} • ${p.country}`,
                 isCustom: true,

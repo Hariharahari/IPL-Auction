@@ -31,6 +31,7 @@ export interface ParsedAuctionPoolPlayer {
   setNo: number;
   setCode: string;
   cappedStatus?: string;
+  isShortlisted?: boolean;
   previousTeam?: FranchiseCode | null;
   imageUrl?: string;
 }
@@ -159,6 +160,9 @@ export function parseAuctionPoolRows(rows: Record<string, unknown>[]): ParsedAuc
         ? resolvedSet.setNo
         : inferSetNoFromCode(setCode, resolvedSet.setNo);
 
+    const rawShortlisted = findExact(['IsShortlisted', 'Is Shortlisted', 'Shortlisted', 'Star', 'Starred']);
+    const isShortlisted = rawShortlisted !== undefined ? normalizeBoolean(rawShortlisted) : false;
+
     const rawPrev = findExact(['PreviousTeam', 'Previous Team', 'Prev Team', 'RTM Team']) ?? row[findKey('prev') || findKey('team') || ''];
     const previousTeam = rawPrev ? normalizeFranchise(rawPrev) : null;
     const rawImg = findExact(['ImageUrl', 'Image', 'Photo', 'Avatar']) ?? row[findKey('image') || findKey('photo') || findKey('url') || ''];
@@ -174,6 +178,7 @@ export function parseAuctionPoolRows(rows: Record<string, unknown>[]): ParsedAuc
       setNo,
       setCode,
       cappedStatus,
+      isShortlisted,
       previousTeam,
       imageUrl: imageUrl || undefined,
     });

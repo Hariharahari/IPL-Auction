@@ -17,13 +17,16 @@ import {
   Sparkles,
   FileSpreadsheet,
   PowerOff,
+  Layers,
 } from 'lucide-react';
 import { useAuctionStore } from '@/store/auctionStore';
 import { FRANCHISE_LIST, FRANCHISES } from '@/data/franchises';
-import { FranchiseCode } from '@/types/auction';
+import { AuctionPoolMode, FranchiseCode } from '@/types/auction';
 import { formatIndianCurrency } from '@/lib/utils';
 import { PlayerPoolUploader, UploadTarget } from '@/components/arena/PlayerPoolUploader';
 import { FranchiseLogo } from '@/components/common/FranchiseLogo';
+import { AuctionPoolDrawer } from '@/components/AuctionPoolDrawer';
+import { LaunchPoolModeModal } from '@/components/arena/LaunchPoolModeModal';
 
 export default function RoomLobbyPage() {
   const params = useParams();
@@ -49,6 +52,8 @@ export default function RoomLobbyPage() {
   const [actionError, setActionError] = useState<string | null>(null);
   const [isUploadModalOpen, setIsUploadModalOpen] = useState(false);
   const [uploadInitialTarget, setUploadInitialTarget] = useState<UploadTarget>('RETAINED_SQUADS');
+  const [isPoolDrawerOpen, setIsPoolDrawerOpen] = useState(false);
+  const [isLaunchModeModalOpen, setIsLaunchModeModalOpen] = useState(false);
 
   useEffect(() => {
     if (roomCode) {
@@ -92,12 +97,13 @@ export default function RoomLobbyPage() {
     }
   };
 
-  const handleStartAuction = async () => {
+  const handleStartAuction = async (selectedPoolMode?: AuctionPoolMode) => {
     setIsStarting(true);
     setActionError(null);
     try {
-      const res = await enterArena();
+      const res = await enterArena({ poolMode: selectedPoolMode });
       if (res.success) {
+        setIsLaunchModeModalOpen(false);
         router.push(`/room/${roomCode}/arena`);
       } else {
         setActionError(res.error || 'Failed to launch live arena');
@@ -150,6 +156,21 @@ export default function RoomLobbyPage() {
 
         {/* Start Live Auction Button & Admin Controls */}
         <div className="flex items-center gap-2.5">
+          {/* Auction Pool Drawer Button (Visible to All Participants) */}
+          <button
+            type="button"
+            onClick={() => setIsPoolDrawerOpen(true)}
+            className="bg-slate-900 hover:bg-slate-800 text-amber-300 border border-amber-500/30 px-3.5 py-2.5 rounded-xl font-bold text-xs flex items-center gap-1.5 transition shadow cursor-pointer"
+          >
+            <Layers className="w-4 h-4 text-amber-400" />
+            <span>
+              Auction Pool ({room?.allPlayers?.length || 0})
+              {(room?.allPlayers?.filter((p) => !!p.isShortlisted).length || 0) > 0
+                ? ` • ★${room?.allPlayers?.filter((p) => !!p.isShortlisted).length}`
+                : ''}
+            </span>
+          </button>
+
           {/* View All Squads Showcase Navigation */}
           <Link
             href={`/room/${roomCode}/squads`}
@@ -191,7 +212,7 @@ export default function RoomLobbyPage() {
               </div>
 
               <button
-                onClick={handleStartAuction}
+                onClick={() => setIsLaunchModeModalOpen(true)}
                 disabled={!canStart || isStarting}
                 className={`px-5 py-2.5 rounded-xl font-black text-xs flex items-center gap-2 uppercase tracking-wider transition shadow-lg ${
                   canStart
@@ -463,10 +484,30 @@ export default function RoomLobbyPage() {
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm animate-in fade-in">
           <PlayerPoolUploader
             initialTarget={uploadInitialTarget}
+            roomCode={roomCode}
             onClose={() => setIsUploadModalOpen(false)}
           />
         </div>
       )}
+
+      {/* Auction Pool Drawer (View Sets & Star Shortlist Players) */}
+      <AuctionPoolDrawer
+        isOpen={isPoolDrawerOpen}
+        onClose={() => setIsPoolDrawerOpen(false)}
+      />
+
+      {/* Launch Pool Mode Selection Modal (Full List vs Shortlisted Only) */}
+      <LaunchPoolModeModal
+        isOpen={isLaunchModeModalOpen}
+        onClose={() => setIsLaunchModeModalOpen(false)}
+        allPlayers={room?.allPlayers || []}
+        initialMode={room?.poolMode || 'FULL'}
+        confirmLabel="Launch Live Arena"
+        onOpenPoolDrawer={() => setIsPoolDrawerOpen(true)}
+        onConfirm={async (mode) => {
+          await handleStartAuction(mode);
+        }}
+      />
     </div>
   );
 }
